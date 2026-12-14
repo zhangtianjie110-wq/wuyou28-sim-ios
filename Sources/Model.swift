@@ -1,0 +1,646 @@
+import SwiftUI
+import CryptoKit
+import UserNotifications
+import Network
+
+#if DEBUG
+struct Seeded: RandomNumberGenerator {
+    var state: UInt64
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+}
+#endif
+
+struct Draw: Identifiable, Equatable, Codable {
+    let issue: Int
+    let minutes: Int
+    let digits: [Int]
+    var id: Int { issue }
+    var sum: Int { digits[0] + digits[1] + digits[2] }
+    var time: String { let m = ((minutes % 1440) + 1440) % 1440; return String(format: "%02d:%02d", m / 60, m % 60) }
+    var form: String { (sum >= 14 ? "大" : "小") + (sum % 2 == 0 ? "双" : "单") }
+}
+
+let waysTable: [Int] = (0..<28).map { s in
+    var n = 0
+    for a in 0..<10 { for b in 0..<10 { let c = s - a - b; if c >= 0 && c < 10 { n += 1 } } }
+    return n
+}
+func ways(_ sum: Int) -> Int { waysTable[sum] }
+func oddsOf(_ nums: [Int]) -> Int { nums.reduce(1) { $0 * (1000 / ways($1)) } }
+func joinCode(_ nums: [Int]) -> String { nums.map { String(format: "%02d", $0) }.joined() }
+func joinKey(_ nums: [Int]) -> String { nums.map { String(format: "%02d", $0) }.joined(separator: " ") }
+func parseKey(_ key: String) -> [Int] { key.split(separator: " ").compactMap { Int($0) } }
+func money(_ value: Double, sign: Bool = true) -> String {
+    let v = (value * 100).rounded() / 100
+    var text = String(format: "%.2f", abs(v))
+    while text.hasSuffix("0") { text.removeLast() }
+    if text.hasSuffix(".") { text.removeLast() }
+    if v < 0 { return "−" + text }
+    return sign && v > 0 ? "+" + text : text
+}
+
+struct Summary { let current: Int; let average: Int; let count: Int; let odds: Int; let mean: Double }
+struct Stats { let current: Int; let average: Int; let count: Int; let odds: Int; let maximum: Int; let gaps: [Int] }
+struct MissItem: Identifiable { let id: Int; let current: Int; let average: Int; let maximum: Int }
+
+struct SimTask: Codable, Identifiable {
+    var id: Int
+    var nums: [Int]
+    var done = 0
+    var total: Int
+    var stake: Double
+    var profit: Double = 0
+    var running = true
+    var ended: Bool { done >= total }
+}
+
+struct Message: Codable, Identifiable, Equatable {
+    var id = UUID()
+    var code: String?          // nil = 系统消息
+    var title: String
+    var detail: String
+    var date = Date()
+    var unread = true
+}
+
+/// 条件筛选：当前倍数、上次倍数、实际赔率、出现占比（四项同时生效）
+struct CondFilter: Codable, Equatable {
+    var tab = 0                 // 面板里打开的是哪一项
+    var curLo = 0.0
+    var curHi: Double?          // nil = 不限
+    var lastLo = 0.0
+    var lastHi: Double?
+    var oddLo = 1000.0
+    var oddHi: Double?
+    var shareK = 2.5            // 统计倍数
+    var shareP: Double?         // 最低占比（%）
+
+    var isOn: Bool {
+        curLo != 0 || curHi != nil || lastLo != 0 || lastHi != nil || oddLo != 1000 || oddHi != nil || shareP != nil
+    }
+}
+
+enum Sheet: Equatable { case period, count, keypad, filter, simNew, simEdit, calendar }
+enum Screen: Equatable { case tabs, messages }
+enum Tab: Int, CaseIterable {
+    case home, miss, cond, analysis, sim
+    var title: String { ["首页", "遗漏", "条件", "分析", "模拟"][rawValue] }
+    var icon: String { ["ic-house", "ic-history", "ic-sliders-horizontal", "ic-chart-column", "ic-sim"][rawValue] }
+}
+
+private let store = UserDefaults.standard
+private func load<T: Decodable>(_ key: String, _ fallback: T) -> T {
+    guard let data = store.data(forKey: key), let value = try? JSONDecoder().decode(T.self, from: data) else { return fallback }
+    return value
+}
+private func save<T: Encodable>(_ key: String, _ value: T) {
+    guard let encoded = try? JSONEncoder().encode(value) else { return }
+    store.set(encoded, forKey: key)
+}
+
+@MainActor
+final class Model: ObservableObject {
+    static var interval = 150
+
+    @Published var tab: Tab = .home
+    @Published var screen: Screen = .tabs
+    @Published var sheet: Sheet?
+    @Published var toast: String?
+    @Published var loggedIn = false
+    @Published var registering = false
+
+    @Published var draws: [Draw] = []       // 新的在前
+    @Published var seconds = 0
+    @Published var drawing = false
+    @Published var flashing: [Int]?
+    @Published var rolling: Draw?
+    @Published var landed: Int?
+    @Published var period: Int = load("period", 20) { didSet { save("period", period) } }
+    @Published var count: Int = load("count", 100) { didSet { save("count", count) } }   // 0 = 全部
+
+    var popFrom: CGPoint?                   // 次数/期数弹窗从哪个按钮弹出来
+    @Published var segment = 3
+    @Published var numbers = [7, 7, 7]
+    @Published var slot = 2
+    private var profile: LocalProfile?
+    @Published var starred: [String] = [] { didSet { profile?.save("stars", starred) } }
+
+    @Published var missSel: Int?            // nil = 倍数最高的那个
+    @Published var condHomeKind = 0         // 0 全部 1 二串 2 三串 3 收藏
+    @Published var condHomeSel: String?
+    @Published var condAll = false          // 子页面「全部条件」
+    @Published var condKind = 0
+    @Published var condFirst = 3
+    @Published var condQuery = ""
+    @Published var condDir: Int = load("condDir", -1) { didSet { save("condDir", condDir) } }   // -1 从高到低
+    @Published var filter: CondFilter? = load("filter", nil) { didSet { save("filter", filter) } }
+    var condCache: [String: [Condition]] = [:]
+
+    @Published var tasks: [SimTask] = [] { didSet { profile?.save("tasks", tasks) } }
+    @Published var ledger: [String: Double] = [:] { didSet { profile?.save("ledger", ledger) } }
+    @Published var selectedTask = 0
+    @Published var newNumbers = [7, 14, 21]
+
+    private typealias Inbox = LocalProfile.Inbox
+    private var checkedIssue = 0
+    private var inboxNeedsRetry = false
+    private var pendingWrite: Task<Void, Never>?
+    @Published var messages: [Message] = [] {
+        didSet {
+            guard profile != nil, pendingWrite == nil else { return }
+            pendingWrite = Task { [weak self] in
+                guard !Task.isCancelled else { return }
+                self?.flushMessages()
+            }
+        }
+    }
+    private func flushMessages() {
+        pendingWrite?.cancel()
+        pendingWrite = nil
+        if let profile { inboxNeedsRetry = !profile.writeInbox(messages, issue: checkedIssue) }
+    }
+    @Published var theme = store.string(forKey: "theme") ?? "auto" { didSet { store.set(theme, forKey: "theme") } }
+    @Published var remindHit = store.bool(forKey: "remindHit") { didSet { store.set(remindHit, forKey: "remindHit") } }
+    @Published var remindSound = store.object(forKey: "remindSound") as? Bool ?? true { didSet { store.set(remindSound, forKey: "remindSound") } }
+    @Published var remindQuiet = store.bool(forKey: "remindQuiet") { didSet { store.set(remindQuiet, forKey: "remindQuiet") } }
+
+
+    // 首页状态：接真实数据后由数据层设置
+    @Published var offline = false          // 断网页
+    @Published var loading = false          // 加载中
+    @Published var late = false             // 开奖结果延迟
+    @Published var maintenance = 0          // 维护剩余秒数，0 = 没在维护
+    @Published var maintenanceEnd = "00:30" // 恢复开奖的时间
+
+    private let client = LiveFeed(origin: URL(string: "https://wuyoujnd28.com")!)
+    private let presenter = HitPresenter()
+    private let network = NWPathMonitor()
+    private var connected: Bool?
+    private var history = HistoryIndex() {
+        didSet { clearStatistics() }
+    }
+    private var gapCache: [[Int]: Stats] = [:]
+    private var missCache: [MissItem]?
+    private var shares: [[Int]: Double] = [:]
+    private var shareFactor = 0.0
+    private func clearStatistics() {
+        condCache.removeAll()
+        gapCache.removeAll()
+        shares.removeAll()
+        missCache = nil
+    }
+    private var clock: Task<Void, Never>?
+    private var simClock: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
+    private var polling: Task<Void, Never>?
+    private var refreshRequested = true
+    private var nextPoll = Date.distantPast
+    private var nextAudit = Date.distantPast
+    private var retryDelay = 2
+    private(set) var deadline = Date.distantPast
+
+    private func openProfile(_ name: String) {
+        if pendingWrite != nil || inboxNeedsRetry { flushMessages() }
+        inboxNeedsRetry = false
+        profile = nil
+        let local = LocalProfile(name: name)
+        let migrate = name == store.string(forKey: "simLegacyOwnerV2") && !local.migrated
+        let initial = [Message(title: "系统消息", detail: "消息中心已支持分类查看")]
+        let legacy = migrate ? load("simInboxV1", Inbox(issue: store.integer(forKey: "simAnnouncedIssue"),
+            messages: load("messages", initial))) : Inbox(issue: 0, messages: initial)
+        var seenStars = Set<String>()
+        starred = local.read("stars", fallback: migrate ? load("starred2", [String]()) : []).filter {
+            let nums = parseKey($0)
+            return (1...3).contains(nums.count) && nums.allSatisfy { (0...27).contains($0) } && joinKey(nums) == $0 && seenStars.insert($0).inserted
+        }
+        var seenTasks = Set<Int>()
+        tasks = local.read("tasks", fallback: migrate ? load("tasks", [SimTask]()) : []).filter { task in
+            task.id > 0 && (1...3).contains(task.nums.count) &&
+            task.nums.allSatisfy { (0...27).contains($0) } && (1...1000).contains(task.total) &&
+            (0...task.total).contains(task.done) && (0.5...10000).contains(task.stake) &&
+            task.profit.isFinite && seenTasks.insert(task.id).inserted
+        }
+        ledger = local.read("ledger", fallback: migrate ? load("ledger", [String: Double]()) : [:]).filter {
+            $0.value.isFinite && $0.key.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#, options: .regularExpression) != nil
+        }
+        let inbox = local.restoreInbox()
+        checkedIssue = inbox?.issue ?? max(legacy.issue, migrate ? store.integer(forKey: "simCheckedIssueV1") : 0)
+        var seenMessages = Set<UUID>()
+        messages = (inbox?.messages ?? legacy.messages).filter { seenMessages.insert($0.id).inserted }
+        selectedTask = tasks.first?.id ?? 0
+        profile = local
+        if !local.migrated, local.save("stars", starred, onlyIfMissing: true),
+           local.save("tasks", tasks, onlyIfMissing: true), local.save("ledger", ledger, onlyIfMissing: true),
+           local.writeInbox(messages, issue: checkedIssue, onlyIfMissing: true) {
+            local.save("migrated", true)
+        }
+    }
+
+    init() {
+        #if DEBUG
+        if applyShot() {
+            var random = Seeded(state: 28)
+            draws = (0..<100).map { offset in
+                Draw(issue: 3_651_286 - offset, minutes: 580 - offset * 5 / 2,
+                     digits: (0..<3).map { _ in Int.random(in: 0...9, using: &random) })
+            }
+            history.append(Data(draws.reversed().map { UInt8($0.sum) }))
+            return
+        }
+        #endif
+        let previous = store.string(forKey: "username") ?? ""
+        if store.object(forKey: "simLegacyOwnerV2") == nil {
+            store.set(accounts[previous] != nil ? previous : "", forKey: "simLegacyOwnerV2")
+        }
+        if !previous.isEmpty, accounts[previous] != nil, store.double(forKey: "sessionUntil") > Date().timeIntervalSince1970 {
+            openProfile(previous)
+            loggedIn = true
+        }
+        loading = true
+        Task.detached(priority: .utility) { _ = ConditionCatalog.ids.count }
+        UNUserNotificationCenter.current().delegate = presenter
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.pendingWrite != nil || self.inboxNeedsRetry { self.flushMessages() }
+                self.clearStatistics()
+            }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshRequested = true }
+        }
+        start()
+    }
+
+    func retry() {
+        loading = true
+        offline = false
+        refreshRequested = true
+        pollIfNeeded()
+    }
+
+    /// 第一次进首页时用系统自带的框问通知权限（iOS 只会弹这一次）
+    func askNotification() async {
+        #if DEBUG
+        // 打包截图时不弹，只有 notify 这一张例外
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("-shot") && !args.contains("notify") { return }
+        #endif
+        let center = UNUserNotificationCenter.current()
+        let status = await center.notificationSettings().authorizationStatus
+        guard status == .notDetermined else {
+            remindHit = status == .authorized || status == .provisional || status == .ephemeral
+            return
+        }
+        if (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true { remindHit = true }
+    }
+
+    // MARK: 开奖
+
+    private func start() {
+        network.pathUpdateHandler = { [weak self] path in
+            let available = path.status == .satisfied
+            Task { @MainActor in
+                guard let self, self.connected != available else { return }
+                self.connected = available
+                if available {
+                    self.refreshRequested = true
+                    self.retryDelay = 2
+                } else {
+                    self.offline = true
+                    self.loading = false
+                }
+            }
+        }
+        network.start(queue: .main)
+        NotificationCenter.default.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.clearStatistics() }
+        }
+        clock = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                if loggedIn && UIApplication.shared.applicationState == .active {
+                    updateTime()
+                    pollIfNeeded()
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        simClock = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled, let self, self.loggedIn, UIApplication.shared.applicationState == .active else { continue }
+                self.runSimulation()
+            }
+        }
+    }
+
+    private func updateTime() {
+        guard !offline, !loading, !draws.isEmpty else { return }
+        let remaining = max(0, Int(deadline.timeIntervalSinceNow.rounded(.up)))
+        if maintenance > 0 {
+            maintenance = remaining
+        } else if seconds != remaining { seconds = remaining }
+        if remaining == 0 && !late { late = true; refreshRequested = true }
+    }
+
+    private func pollIfNeeded() {
+        guard loggedIn, polling == nil, refreshRequested || Date() >= nextPoll else { return }
+        let verify = refreshRequested || offline || Date() >= nextAudit
+        refreshRequested = false
+        polling = Task {
+            defer { polling = nil }
+            if draws.isEmpty, let cached = await client.cached() {
+                history = cached.index
+                draws = cached.recent
+            }
+            guard connected != false else {
+                offline = true
+                loading = false
+                nextPoll = .distantFuture
+                return
+            }
+            do {
+                let update = try await client.refresh(verifyRecent: verify)
+                let previous = draws.first?.issue
+                deadline = update.deadline
+                let remaining = max(0, Int(deadline.timeIntervalSinceNow.rounded(.up)))
+                maintenanceEnd = update.maintenanceUntil ?? maintenanceEnd
+                maintenance = update.maintenanceUntil == nil ? 0 : remaining
+                Model.interval = max(150, maintenance > 0 ? 150 : remaining)
+                seconds = maintenance > 0 ? 0 : remaining
+                late = remaining == 0
+                if let latest = update.recent.first {
+                    if let previous, latest.issue == previous + 1, !offline, !loading, maintenance == 0,
+                       !UIAccessibility.isReduceMotionEnabled, UIApplication.shared.applicationState == .active {
+                        await animateDraw(latest)
+                    }
+                    history = update.index
+                    draws = update.recent
+                }
+                guard !draws.isEmpty else { throw URLError(.cannotParseResponse) }
+                if inboxNeedsRetry { flushMessages() }
+                let cursor = checkedIssue
+                if let active = profile, cursor < history.sums.count {
+                    let favorites = starred
+                    let matches = await client.matches(after: cursor, favorites: favorites)
+                    if profile === active && favorites == starred {
+                        announce(matches, latest: history.sums.count)
+                    }
+                }
+                offline = connected == false
+                loading = false
+                updateTime()
+                syncLockScreen()
+                if verify { nextAudit = Date().addingTimeInterval(300) }
+                let wait = late ? min(15, retryDelay) : min(maintenance > 0 ? 120 : 45, max(1, Int(deadline.timeIntervalSinceNow)))
+                nextPoll = Date().addingTimeInterval(Double(wait))
+                retryDelay = late ? min(15, retryDelay + 2) : 2
+            } catch {
+                offline = true
+                loading = false
+                nextPoll = Date().addingTimeInterval(Double(retryDelay))
+                retryDelay = min(60, retryDelay * 2)
+            }
+        }
+    }
+
+    private func animateDraw(_ next: Draw) async {
+        drawing = true
+        for _ in 0..<20 {                      // 1.8 秒：号码乱跳
+            flashing = [Int.random(in: 0...9), Int.random(in: 0...9), Int.random(in: 0...9), Int.random(in: 0...27)]
+            try? await Task.sleep(for: .milliseconds(90))
+        }
+        rolling = next                         // 2.5 秒：结果从左滚入，和值先到
+        flashing = nil
+        try? await Task.sleep(for: .milliseconds(2500))
+        landed = next.issue
+        rolling = nil
+        drawing = false
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        Task {
+            try? await Task.sleep(for: .milliseconds(1500))
+            if landed == next.issue { landed = nil }
+        }
+    }
+
+    /// 收藏的组合开出时记一条消息
+    private func announce(_ matches: [(Int, [Int])], latest: Int) {
+        var additions: [Message] = []
+        for (issue, nums) in matches {
+            let code = joinCode(nums)
+            let detail = nums.map(String.init).joined(separator: " - ") + " · 第 \(issue) 期"
+            additions.append(Message(code: code, title: "\(code) 收藏开奖", detail: detail))
+            guard issue == latest else { continue }
+            let hour = Calendar.current.component(.hour, from: Date())
+            if remindHit && !(remindQuiet && (hour >= 23 || hour < 8)) {
+                let content = UNMutableNotificationContent()
+                content.title = "收藏组合 \(code) 开出了"
+                content.body = detail
+                if remindSound { content.sound = .default }
+                let request = UNNotificationRequest(identifier: "hit-\(issue)-\(code)", content: content, trigger: nil)
+                UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+            }
+        }
+        checkedIssue = latest
+        if additions.isEmpty && !inboxNeedsRetry {
+            if profile?.save("cursor", latest) == false { inboxNeedsRetry = true }
+        } else {
+            messages.insert(contentsOf: additions, at: 0)
+            flushMessages()
+        }
+    }
+
+    func show(_ message: String) {
+        toastTask?.cancel()
+        withAnimation { toast = message }
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(1.8))
+            if !Task.isCancelled { withAnimation { toast = nil } }
+        }
+    }
+
+    func open(_ s: Sheet) { withAnimation(.spring(duration: 0.35)) { sheet = s } }
+    func close() { withAnimation(.spring(duration: 0.3)) { sheet = nil } }
+    func go(_ s: Screen) { withAnimation(.easeInOut(duration: 0.25)) { screen = s; sheet = nil } }
+    func go(tab t: Tab) { withAnimation(.spring(duration: 0.35, bounce: 0.25)) { screen = .tabs; tab = t; sheet = nil } }
+
+    // MARK: 统计
+
+    var picked: [Int] { Array(numbers.prefix(segment)) }
+    var key: String { joinKey(picked) }
+
+    func summary(_ nums: [Int]) -> Summary { history.summary(nums) }
+
+    func stats(_ nums: [Int]) -> Stats {
+        if let result = gapCache[nums] { return result }
+        let result = history.stats(nums)
+        if gapCache.count >= 8 { gapCache.removeAll() }
+        if result.gaps.count < 200_000 { gapCache[nums] = result }
+        return result
+    }
+
+    func lastGap(_ nums: [Int]) -> Int { history.previous(nums) ?? 0 }
+    func share(_ nums: [Int], within multiple: Double) -> Double {
+        if multiple != shareFactor {
+            shares.removeAll(keepingCapacity: true)
+            shareFactor = multiple
+        }
+        if let saved = shares[nums] { return saved }
+        let result = history.share(nums, within: multiple) ?? 0
+        shares[nums] = result
+        return result
+    }
+    func missItems() -> [MissItem] {
+        if let missCache { return missCache }
+        let result = history.misses()
+        missCache = result
+        return result
+    }
+
+    // MARK: 跳转
+
+    /// 带着这组号码去分析页
+    func analyse(_ nums: [Int]) {
+        for (i, n) in nums.enumerated() { numbers[i] = n }
+        segment = nums.count
+        slot = nums.count - 1
+        go(tab: .analysis)
+    }
+
+    /// 带着这组号码去模拟页并打开「开始模拟」
+    func simulate(_ nums: [Int]) {
+        newNumbers = nums
+        go(tab: .sim)
+        open(.simNew)
+    }
+
+    // MARK: 收藏
+
+    func toggleStar(_ nums: [Int]? = nil) {
+        let key = joinKey(nums ?? picked)
+        if let i = starred.firstIndex(of: key) { starred.remove(at: i); show("已取消收藏") }
+        else { starred.append(key); show("已收藏组合 \(key)") }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    // MARK: 模拟
+
+    nonisolated static func dayKey(_ date: Date) -> String {
+        let c = Calendar.current.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", c.year ?? 0, c.month ?? 0, c.day ?? 0)
+    }
+
+    var task: SimTask? { tasks.first { $0.id == selectedTask } ?? tasks.first }
+
+    private func runSimulation() {
+        var list = tasks
+        var change = 0.0
+        var played = false
+        for i in list.indices where list[i].running && !list[i].ended {
+            let t = list[i]
+            let hit = t.nums.allSatisfy { Int.random(in: 0..<1000) < ways($0) }   // 每一关各开一次
+            let delta = hit ? t.stake * Double(oddsOf(t.nums)) - t.stake : -t.stake
+            list[i].done += 1
+            list[i].profit += delta
+            if list[i].ended { list[i].running = false }
+            change += delta
+            played = true
+            if hit { show("\(joinCode(t.nums)) 全部中了"); UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        }
+        guard played else { return }
+        tasks = list
+        ledger[Model.dayKey(Date()), default: 0] += change
+    }
+
+    /// 同一组号码只有一个任务，再次开始就用新设置重新跑
+    func startTask(stake: Double, rounds: Int) {
+        let nums = newNumbers
+        if let i = tasks.firstIndex(where: { $0.nums == nums }) {
+            tasks[i] = SimTask(id: tasks[i].id, nums: nums, total: rounds, stake: stake)
+            selectedTask = tasks[i].id
+            show("\(joinCode(nums)) 重新开始")
+        } else {
+            let used = Set(tasks.map(\.id))
+            var id = 1
+            while used.contains(id) { id += 1 }
+            tasks.append(SimTask(id: id, nums: nums, total: rounds, stake: stake))
+            selectedTask = id
+            show("\(joinCode(nums)) 开始模拟")
+        }
+        close()
+    }
+
+    // MARK: 账号（只存在本机）
+
+    private func digest(_ text: String) -> String {
+        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+    private var accounts: [String: String] {
+        get { load("accounts", ["demo": digest("demo1234")]) }
+        set { save("accounts", newValue) }
+    }
+
+    func login(_ name: String, _ password: String, remember: Bool) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        if name.isEmpty || password.isEmpty { return show("请输入账号和密码") }
+        if accounts[name] != digest(password) { return show("账号或密码不对") }
+        openProfile(name)
+        store.set(name, forKey: "username")
+        store.set(remember ? Date().timeIntervalSince1970 + 7 * 86400 : 0, forKey: "sessionUntil")
+        withAnimation { loggedIn = true; screen = .tabs; tab = .home }
+    }
+    func register(_ name: String, _ password: String, _ again: String) {
+        let name = name.trimmingCharacters(in: .whitespaces)
+        if name.isEmpty { return show("请设置账号") }
+        if accounts[name] != nil { return show("这个账号已经注册过") }
+        if password.count < 6 { return show("密码至少 6 位") }
+        if password != again { return show("两次输入的密码不一致") }
+        var all = accounts
+        all[name] = digest(password)
+        accounts = all
+        show("注册成功，请登录")
+        withAnimation { registering = false }
+    }
+
+    #if DEBUG
+    /// 打包时给每个页面截图用
+    private func applyShot() -> Bool {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-shot"), i + 1 < args.count else { return false }
+        let name = args[i + 1]
+        loggedIn = name != "login" && name != "reg"
+        registering = name == "reg"
+        seconds = 74
+        let tabs: [String: Tab] = ["home": .home, "period": .home, "miss": .miss, "cond": .cond, "filter": .cond,
+                                   "ana": .analysis, "count": .analysis, "keypad": .analysis, "sim": .sim,
+                                   "simtask": .sim, "simnew": .sim, "simedit": .sim, "calendar": .sim]
+        if let t = tabs[name] { tab = t }
+        if name == "cond3" { tab = .cond; condHomeKind = 2 }
+        if name == "condfav" || name == "condempty" { tab = .cond; condHomeKind = 3 }
+        if name == "condall" { tab = .cond; condAll = true }
+        if name == "condsearch" { tab = .cond; condAll = true; condQuery = "0315" }
+        if name == "filter" { condAll = true }
+        count = 100; period = 20; filter = nil; condDir = -1
+        offline = name == "offline"
+        loading = name == "loading"
+        late = name == "late"
+        maintenance = name == "maint" ? 24 * 60 : 0
+        let screens: [String: Screen] = ["msg": .messages]
+        if let s = screens[name] { screen = s }
+        let sheets: [String: Sheet] = ["period": .period, "count": .count, "keypad": .keypad, "filter": .filter,
+                                       "simnew": .simNew, "simedit": .simEdit, "calendar": .calendar]
+        if let s = sheets[name] { sheet = s }
+        starred = name == "sim" || name == "condempty" ? [] : ["03 15", "04 07", "07 07 07"]
+        tasks = ["simtask", "simedit"].contains(name) ? [SimTask(id: 1, nums: [7, 14, 21], done: 12, total: 50, stake: 0.5, profit: -6)] : []
+        selectedTask = 1
+        return true
+    }
+    #endif
+}

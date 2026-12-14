@@ -1,0 +1,176 @@
+import Foundation
+import CryptoKit
+import OSLog
+
+private struct Snapshot: Codable {
+    struct Audit: Codable {
+        let start: Int
+        let end: Int
+        let digest: Data
+    }
+    var audit: Audit? = nil
+    let after: Int
+    let last: Int
+    let sums: Data
+    let recent: [Draw]
+    let seconds: Int
+    var maintenanceUntil: String? = nil
+
+    func validate(previous: HistoryIndex) throws {
+        guard after == previous.sums.count, last > 0, last <= 20_000_000, last >= after,
+              last - after == sums.count, sums.allSatisfy({ $0 < 28 }),
+              (recent.count == min(100, last) || (after == last && recent.isEmpty)),
+              (0...3660).contains(seconds) else { throw URLError(.cannotParseResponse) }
+        for (offset, draw) in recent.enumerated() {
+            guard draw.issue == last - offset, (0..<1440).contains(draw.minutes),
+                  draw.digits.count == 3, draw.digits.allSatisfy({ (0...9).contains($0) })
+            else { throw URLError(.cannotParseResponse) }
+            let index = draw.issue - 1
+            let sum = index < after ? previous.sums[index] : sums[index - after]
+            guard draw.sum == Int(sum) else { throw URLError(.cannotParseResponse) }
+        }
+    }
+}
+
+struct FeedUpdate {
+    let index: HistoryIndex
+    let recent: [Draw]
+    let deadline: Date
+    var maintenanceUntil: String? = nil
+}
+
+actor LiveFeed {
+    private let log = Logger(subsystem: "com.wuyou28.sim", category: "sync")
+    private let origin: URL
+    private let session: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForResource = 120
+        return URLSession(configuration: configuration)
+    }()
+    private var index = HistoryIndex()
+    private var checkpoint = 0
+    private var recentDraws: [Draw] = []
+    private var cache: URL { URL.cachesDirectory.appending(path: "sim-history-v1.json") }
+    private var deltaCache: URL { URL.cachesDirectory.appending(path: "sim-history-v1.delta") }
+
+    init(origin: URL) { self.origin = origin }
+
+    private func request(_ path: String) async throws -> Data {
+        guard origin.scheme == "https", let url = URL(string: path, relativeTo: origin) else { throw URLError(.badURL) }
+        let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        let (data, response) = try await session.data(for: request)
+        try Task.checkCancellation()
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        return data
+    }
+
+    private func readPart(_ url: URL) -> Snapshot? {
+        guard let bytes = try? Data(contentsOf: url), bytes.count > 32,
+              Data(SHA256.hash(data: bytes.dropLast(32))) == bytes.suffix(32),
+              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: bytes.dropLast(32)),
+              !snapshot.recent.isEmpty, !snapshot.sums.isEmpty,
+              (try? snapshot.validate(previous: index)) != nil else { return nil }
+        index.append(snapshot.sums)
+        return snapshot
+    }
+
+    func cached() -> FeedUpdate? {
+        if !recentDraws.isEmpty {
+            return FeedUpdate(index: index, recent: recentDraws, deadline: .distantPast)
+        }
+        index = HistoryIndex()
+        checkpoint = 0
+        guard let snapshot = readPart(cache) else { return nil }
+        checkpoint = snapshot.last
+        let latest = readPart(deltaCache) ?? snapshot
+        recentDraws = latest.recent
+        return FeedUpdate(index: index, recent: latest.recent, deadline: .distantPast)
+    }
+
+    func matches(after cursor: Int, favorites: [String]) -> [(Int, [Int])] {
+        guard cursor > 0, cursor < index.sums.count, !favorites.isEmpty else { return [] }
+        let offsets = [0, 0, 28, 812]
+        var keys: [Int: [Int]] = [:]
+        for favorite in favorites {
+            let numbers = parseKey(favorite)
+            guard (1...3).contains(numbers.count), numbers.allSatisfy({ (0...27).contains($0) }) else { continue }
+            keys[offsets[numbers.count] + numbers.reduce(0) { $0 * 28 + $1 }] = numbers
+        }
+        var result: [(Int, [Int])] = []
+        for issue in stride(from: index.sums.count, to: cursor, by: -1) {
+            var code = 0
+            var place = 1
+            for width in 1...min(3, issue) {
+                code += Int(index.sums[issue - width]) * place
+                if let numbers = keys[offsets[width] + code] { result.append((issue, numbers)) }
+                place *= 28
+            }
+        }
+        return result
+    }
+
+    func refresh(verifyRecent: Bool) async throws -> FeedUpdate {
+        let started = Date()
+        let cursorKey = "simHistoryAuditOffsetV1"
+        let saved = UserDefaults.standard.integer(forKey: cursorKey)
+        let offset = index.sums.indices.contains(saved) ? saved : 0
+        let check = verifyRecent && !recentDraws.isEmpty ? "&verify_recent=true&audit=\(offset)" : ""
+        let data = try await request("/api/public/draw-history?after=\(index.sums.count)\(check)")
+        let received = Date()
+        let snapshot: Snapshot
+        do {
+            snapshot = try JSONDecoder().decode(Snapshot.self, from: data)
+            try snapshot.validate(previous: index)
+            if let audit = snapshot.audit {
+                guard audit.start == offset, audit.end == min(offset + 65536, snapshot.after), audit.end > offset,
+                      Data(SHA256.hash(data: Data(index.sums[offset..<audit.end]))) == audit.digest
+                else { throw URLError(.cannotParseResponse) }
+                UserDefaults.standard.set(audit.end == snapshot.after ? 0 : audit.end, forKey: cursorKey)
+            }
+        } catch {
+            guard !index.sums.isEmpty else { throw error }
+            try Task.checkCancellation()
+            let retryStarted = Date()
+            let full = try await request("/api/public/draw-history?after=0")
+            let retryReceived = Date()
+            let replacement = try JSONDecoder().decode(Snapshot.self, from: full)
+            var rebuilt = HistoryIndex()
+            try replacement.validate(previous: rebuilt)
+            guard replacement.last >= index.sums.count else { throw error }
+            rebuilt.append(replacement.sums)
+            try Task.checkCancellation()
+            index = rebuilt
+            recentDraws = replacement.recent
+            checkpoint = 0
+            persist(replacement)
+            return update(replacement, recent: recentDraws, started: retryStarted, received: retryReceived)
+        }
+        try Task.checkCancellation()
+        let changed = !snapshot.recent.isEmpty && snapshot.recent != recentDraws
+        if changed {
+            if !snapshot.sums.isEmpty { index.append(snapshot.sums) }
+            recentDraws = snapshot.recent
+            persist(snapshot)
+        }
+        return update(snapshot, recent: changed ? snapshot.recent : [], started: started, received: received)
+    }
+
+    private func update(_ snapshot: Snapshot, recent: [Draw], started: Date, received: Date) -> FeedUpdate {
+        let deadline = started.addingTimeInterval(Double(snapshot.seconds) + received.timeIntervalSince(started) / 2)
+        return FeedUpdate(index: index, recent: recent, deadline: deadline,
+                          maintenanceUntil: snapshot.maintenanceUntil)
+    }
+
+    private func persist(_ snapshot: Snapshot) {
+        let full = checkpoint == 0 || snapshot.last == checkpoint || snapshot.last - checkpoint >= 64
+        let start = full ? 0 : checkpoint
+        let part = Snapshot(after: start, last: snapshot.last, sums: Data(index.sums[start...]), recent: snapshot.recent, seconds: 0)
+        guard var bytes = try? JSONEncoder().encode(part) else { return }
+        let digest = SHA256.hash(data: bytes)
+        bytes.append(contentsOf: digest)
+        do {
+            try bytes.write(to: full ? cache : deltaCache, options: [.atomic, .completeFileProtection])
+            if full { checkpoint = snapshot.last }
+        } catch { log.error("History cache write failed: \((error as NSError).code)") }
+    }
+}

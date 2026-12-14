@@ -1,0 +1,30 @@
+name: Verify iOS without packaging
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Generate project
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+      - name: Check both simulator configurations
+        run: |
+          set -euo pipefail
+          for config in Debug Release; do
+            xcodebuild -project Wuyou28Sim.xcodeproj -scheme Wuyou28Sim -configuration "$config" -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/check" CODE_SIGNING_ALLOWED=NO build
+            app="$RUNNER_TEMP/check/Build/Products/$config-iphonesimulator/Wuyou28Sim.app"
+            test -d "$app/PlugIns/Wuyou28Lock.appex"
+            cmp Resources/ConditionIDs.txt "$app/ConditionIDs.txt"
+          done
+      - name: Check device compilation without signing
+        run: xcodebuild -project Wuyou28Sim.xcodeproj -scheme Wuyou28Sim -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/check" CODE_SIGNING_ALLOWED=NO build

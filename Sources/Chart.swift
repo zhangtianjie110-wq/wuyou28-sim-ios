@@ -1,0 +1,222 @@
+import SwiftUI
+
+/// 分析页柱状图：长按（或慢慢拖）后左右滑动查看，跟着手指出气泡；快划滚动看更早的；轻点看那一次
+struct GapChart: View {
+    let stats: Stats
+    let shown: Int
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var back: CGFloat = 0            // 从最右端（当前）往回滚了多远
+    @State private var selected: Int?
+    @State private var touch: Touch?
+    @State private var hold: Task<Void, Never>?     // 长按
+    @State private var coast: Task<Void, Never>?    // 惯性滚动
+    @State private var edge: Task<Void, Never>?     // 拖到边上自动翻
+
+    private enum Kind { case pan, scrub }
+    private struct Touch { let origin: CGPoint; let start: Date; let back: CGFloat; var x: CGFloat; var kind: Kind? }
+
+    private let left: CGFloat = 30, top: CGFloat = 46, footer: CGFloat = 18
+
+    init(stats: Stats, shown: Int) {
+        self.stats = stats
+        self.shown = shown
+    }
+
+    private struct Plot {
+        let data: [Int]
+        let average: Double
+        let k: Int                      // 刻度最高几倍（最多 6 倍，超过的柱子画截断标记）
+        let width: CGFloat
+        let height: CGFloat
+        let step: CGFloat               // 每根柱子占多宽
+        let bar: CGFloat
+        let top: CGFloat
+        var maxOffset: CGFloat { max(0, CGFloat(data.count) * step + 10 - width) }
+        func x(_ i: Int, _ offset: CGFloat) -> CGFloat { 5 + CGFloat(i) * step + step / 2 - offset }
+        func y(_ v: Double) -> CGFloat { height - 4 - CGFloat(min(v / (Double(k) * average), 1)) * (height - 4 - top) }
+        func index(_ x: CGFloat, _ offset: CGFloat) -> Int {
+            max(0, min(data.count - 1, Int(((x + offset - 5 - step / 2) / step).rounded())))
+        }
+    }
+
+    private func plot(_ size: CGSize) -> Plot {
+        let data = Array(stats.gaps.suffix(shown + 1))
+        let average = Double(max(1, stats.average))
+        let k = min(6, max(2, Int((Double(data.max() ?? 1) / average).rounded(.up))))
+        let width = max(1, size.width - left)
+        let step = max(2.5, (width - 10) / CGFloat(max(1, data.count)))
+        return Plot(data: data, average: average, k: k, width: width, height: max(60, size.height - footer),
+                    step: step, bar: max(1, min(9, step * 0.58)), top: top)
+    }
+
+    private func clamp(_ v: CGFloat, _ p: Plot) -> CGFloat { max(0, min(p.maxOffset, v)) }
+    private func offset(_ p: Plot) -> CGFloat { p.maxOffset - clamp(back, p) }
+
+    var body: some View {
+        GeometryReader { geo in
+            let p = plot(geo.size)
+            Canvas { ctx, size in draw(&ctx, size, p) }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { changed($0, p) }
+                    .onEnded { ended($0, p) })
+        }
+        .onDisappear { hold?.cancel(); coast?.cancel(); edge?.cancel(); touch = nil }
+    }
+
+    // MARK: 手势
+
+    private func changed(_ value: DragGesture.Value, _ p: Plot) {
+        if touch?.origin != value.startLocation {
+            coast?.cancel()
+            touch = Touch(origin: value.startLocation, start: value.time, back: clamp(back, p), x: value.location.x)
+            hold?.cancel()
+            hold = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(280))
+                guard !Task.isCancelled, let t = touch, t.kind == nil else { return }
+                touch?.kind = .scrub
+                selected = p.index(t.x - left, offset(p))
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+        }
+        guard var t = touch else { return }
+        t.x = value.location.x
+        let dx = value.translation.width
+        if t.kind == nil {
+            if abs(dx) < 6 { touch = t; return }
+            hold?.cancel()
+            let ms = value.time.timeIntervalSince(t.start) * 1000
+            t.kind = ms < 160 && Double(abs(dx)) / max(1, ms) > 0.25 ? .pan : .scrub
+        }
+        touch = t
+        if t.kind == .pan {
+            back = clamp(t.back + dx, p)
+        } else {
+            selected = p.index(t.x - left, offset(p))
+            followEdge(p)
+        }
+    }
+
+    private func ended(_ value: DragGesture.Value, _ p: Plot) {
+        hold?.cancel(); edge?.cancel(); edge = nil
+        defer { touch = nil }
+        guard let t = touch else { return }
+        switch t.kind {
+        case nil:                                   // 轻点
+            let i = p.index(value.location.x - left, offset(p))
+            selected = selected == i ? nil : i
+        case .pan:
+            var speed = value.velocity.width / 1000
+            coast = Task { @MainActor in
+                while abs(speed) > 0.02 {
+                    try? await Task.sleep(for: .milliseconds(16))
+                    if Task.isCancelled { return }
+                    back = clamp(back + speed * 16, p)
+                    speed *= pow(0.994, 16)
+                    if back <= 0 || back >= p.maxOffset { return }
+                }
+            }
+        case .scrub:
+            break                                   // 松手后气泡留着
+        }
+    }
+
+    private func followEdge(_ p: Plot) {
+        guard edge == nil else { return }
+        edge = Task { @MainActor in
+            while !Task.isCancelled, let t = touch {
+                let x = t.x - left
+                let way: CGFloat = x < 28 ? 1 : x > p.width - 28 ? -1 : 0
+                if way == 0 || clamp(back + way, p) == clamp(back, p) { break }
+                back = clamp(back + way * max(4, p.step * 1.2), p)
+                selected = p.index(x, offset(p))
+                try? await Task.sleep(for: .milliseconds(16))
+            }
+            edge = nil
+        }
+    }
+
+    // MARK: 画图
+
+    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize, _ p: Plot) {
+        let n = p.data.count
+        let off = offset(p)
+        let first = max(1, stats.count - n + 2)
+        func name(_ i: Int) -> String { i == n - 1 ? "当前" : "第 \(first + i) 次" }
+        func text(_ s: String, _ font: CGFloat, _ weight: Font.Weight, _ color: Color) -> Text {
+            Text(s).font(.system(size: font, weight: weight)).foregroundStyle(color)
+        }
+
+        for m in 1...p.k {
+            let y = p.y(Double(m) * p.average)
+            var line = Path()
+            line.move(to: CGPoint(x: left - 4, y: y)); line.addLine(to: CGPoint(x: size.width, y: y))
+            ctx.stroke(line, with: .color(m == 1 ? Theme.muted.opacity(0.75) : Theme.line),
+                       style: StrokeStyle(lineWidth: 1, dash: m == 1 ? [4, 4] : []))
+            ctx.draw(text("\(m)倍", 10, m == 1 ? .bold : .medium, m == 1 ? Theme.ink : Theme.muted),
+                     at: CGPoint(x: 0, y: y), anchor: .leading)
+        }
+
+        var bars = ctx
+        bars.clip(to: Path(CGRect(x: left, y: 0, width: p.width, height: p.height)))
+        bars.translateBy(x: left, y: 0)
+        let from = max(0, Int((off - 5) / p.step) - 1)
+        let to = min(n - 1, Int((off + p.width) / p.step) + 1)
+        if from <= to {
+            for i in from...to {
+                let v = p.data[i]
+                let on = selected == i
+                let y = p.y(Double(v))
+                let x = p.x(i, off)
+                let color = on || i == n - 1 ? Theme.blue : v > stats.average ? Color(0x5e9cf5, 0x5e9cf5) : Color(0x93b6f2, 0x4a6fa8)
+                var one = bars
+                one.opacity = selected == nil || on ? 1 : 0.45
+                one.fill(Path(roundedRect: CGRect(x: x - p.bar / 2, y: y, width: p.bar, height: max(0, p.height - 4 - y)),
+                              cornerRadius: p.bar / 2), with: .color(color))
+                if Double(v) > Double(p.k) * p.average {        // 截断标记
+                    let w = max(5, p.bar + 4), y0 = y + 7
+                    var cut = Path()
+                    cut.move(to: CGPoint(x: x - w / 2, y: y0 + 2)); cut.addLine(to: CGPoint(x: x + w / 2, y: y0 - 1))
+                    cut.move(to: CGPoint(x: x - w / 2, y: y0 + 6)); cut.addLine(to: CGPoint(x: x + w / 2, y: y0 + 3))
+                    one.stroke(cut, with: .color(.white), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
+                }
+            }
+        }
+
+        if let i = selected, i < n {
+            let x = p.x(i, off)
+            if x > -p.step && x < p.width + p.step {
+                var guide = Path()
+                guide.move(to: CGPoint(x: x, y: top - 4)); guide.addLine(to: CGPoint(x: x, y: p.height - 4))
+                bars.stroke(guide, with: .color(Theme.blue.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                let v = p.data[i]
+                var ratio = String(format: "%.2f", Double(v) / p.average)
+                while ratio.hasSuffix("0") { ratio.removeLast() }
+                if ratio.hasSuffix(".") { ratio.removeLast() }
+                let a = bars.resolve(text(name(i) + (i == n - 1 ? "（未出）" : ""), 11, .semibold, Theme.muted))
+                let b = bars.resolve(text("\(v) 期 · \(ratio) 倍", 13, .heavy, Theme.blue))
+                let room = CGSize(width: 400, height: 40)
+                let w = max(a.measure(in: room).width, b.measure(in: room).width) + 20
+                let bx = max(2, min(p.width - w - 2, x - w / 2))
+                let box = Path(roundedRect: CGRect(x: bx, y: 2, width: w, height: 38), cornerRadius: 12)
+                let fill = scheme == .dark ? Color(0x2a2c33, 0x2a2c33) : Color.white
+                bars.drawLayer { layer in
+                    layer.addFilter(.shadow(color: .black.opacity(0.25), radius: 5, x: 0, y: 4))
+                    layer.fill(box, with: .color(fill))
+                }
+                bars.draw(a, at: CGPoint(x: bx + w / 2, y: 13))
+                bars.draw(b, at: CGPoint(x: bx + w / 2, y: 28))
+            }
+        }
+
+        let fa = max(0, min(n - 1, Int(((off - 5) / p.step).rounded(.up))))
+        let fb = max(0, min(n - 1, Int(((off + p.width - 5 - p.step) / p.step).rounded(.down))))
+        let fy = p.height + footer / 2
+        ctx.draw(text(name(fa), 10, .medium, Theme.muted), at: CGPoint(x: left, y: fy), anchor: .leading)
+        ctx.draw(text("1 倍 = \(stats.average) 期", 10, .medium, Theme.muted), at: CGPoint(x: left + p.width / 2, y: fy))
+        let last = fb >= n - 1
+        ctx.draw(text(last ? "当前" : name(fb), 10, last ? .bold : .medium, last ? Theme.blue : Theme.muted),
+                 at: CGPoint(x: size.width - 2, y: fy), anchor: .trailing)
+    }
+}
