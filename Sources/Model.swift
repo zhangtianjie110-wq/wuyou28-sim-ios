@@ -273,7 +273,10 @@ final class Model: ObservableObject {
             }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.refreshRequested = true }
+            Task { @MainActor in
+                self?.refreshRequested = true
+                if let self, self.loggedIn { await self.askNotification(requestIfNeeded: false) }
+            }
         }
         start()
     }
@@ -286,7 +289,7 @@ final class Model: ObservableObject {
     }
 
     /// 第一次进首页时用系统自带的框问通知权限（iOS 只会弹这一次）
-    func askNotification() async {
+    func askNotification(requestIfNeeded: Bool = true) async {
         #if DEBUG
         // 打包截图时不弹，只有 notify 这一张例外
         let args = ProcessInfo.processInfo.arguments
@@ -294,11 +297,13 @@ final class Model: ObservableObject {
         #endif
         let center = UNUserNotificationCenter.current()
         let status = await center.notificationSettings().authorizationStatus
-        guard status == .notDetermined else {
+        if status == .notDetermined {
+            guard requestIfNeeded else { return }
+            remindHit = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true
+        } else {
             remindHit = status == .authorized || status == .provisional || status == .ephemeral
-            return
         }
-        if (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true { remindHit = true }
+        PushRegistration.shared.setPermission(remindHit)
     }
 
     // MARK: 开奖

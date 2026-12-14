@@ -27,4 +27,15 @@ jobs:
             cmp Resources/ConditionIDs.txt "$app/ConditionIDs.txt"
           done
       - name: Check device compilation without signing
-        run: xcodebuild -project Wuyou28Sim.xcodeproj -scheme Wuyou28Sim -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/check" CODE_SIGNING_ALLOWED=NO build
+        run: |
+          set -euo pipefail
+          xcodebuild -project Wuyou28Sim.xcodeproj -scheme Wuyou28Sim -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/check" CODE_SIGNING_ALLOWED=NO build
+          app="$RUNNER_TEMP/check/Build/Products/Release-iphoneos/Wuyou28Sim.app"
+          widget="$app/PlugIns/Wuyou28Lock.appex"
+          test -x "$app/Wuyou28Sim"
+          test -x "$widget/Wuyou28Lock"
+          cmp Resources/ConditionIDs.txt "$app/ConditionIDs.txt"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.wuyou28.sim
+          test "$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")" = com.wuyou28.sim.lock
+          test "$(plutil -extract NSSupportsLiveActivities raw "$app/Info.plist")" = true
+          test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$widget/Info.plist")" = com.apple.widgetkit-extension

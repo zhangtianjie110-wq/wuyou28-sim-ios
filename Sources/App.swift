@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct Wuyou28SimApp: App {
+    @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
     @StateObject private var model = Model()
     var body: some Scene {
         WindowGroup {

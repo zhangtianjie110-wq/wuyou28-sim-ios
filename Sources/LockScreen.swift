@@ -2,7 +2,6 @@ import ActivityKit
 import Foundation
 
 /// 把最新一期放到锁屏和灵动岛。打开软件后自动开始，不需要开关。
-/// App 退到后台后要继续更新，需要服务器推送（接数据时再做）。
 extension Model {
     func syncLockScreen() {
         #if DEBUG
@@ -21,13 +20,16 @@ extension Model {
         let existing = Activity<DrawActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
         for extra in existing.dropFirst() { Task { await extra.end(nil, dismissalPolicy: .immediate) } }
         if let activity = existing.first {
+            PushRegistration.shared.observe(activity)
             let previous = activity.content.state
             if activity.activityState == .active, previous.phase == state.phase, previous.issue == state.issue,
                previous.digits == state.digits, previous.resume == state.resume,
                abs(previous.nextAt.timeIntervalSince(next)) < 2 { return }
             Task { await activity.update(content) }
         } else {
-            _ = try? Activity.request(attributes: DrawActivityAttributes(), content: content)
+            let activity = (try? Activity.request(attributes: DrawActivityAttributes(), content: content, pushType: .token))
+                ?? (try? Activity.request(attributes: DrawActivityAttributes(), content: content))
+            PushRegistration.shared.observe(activity)
         }
     }
 }
