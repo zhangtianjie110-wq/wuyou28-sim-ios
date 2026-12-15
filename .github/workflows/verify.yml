@@ -1,16 +1,40 @@
 name: Verify iOS without packaging
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: macOS runner
+        type: choice
+        required: true
+        default: macos-26
+        options:
+          - macos-26
+          - macos-15
 permissions:
   contents: read
 jobs:
   verify:
-    runs-on: macos-26
+    runs-on: ${{ inputs.runner == 'macos-15' && 'macos-15' || 'macos-26' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - name: Select Xcode 26 on the alternate runner
+        if: inputs.runner == 'macos-15'
+        run: |
+          set -euo pipefail
+          developer=$(python3 - <<'PY'
+          from pathlib import Path
+          import re
+          versions = {tuple(map(int, app.stem[6:].split('.'))): app for app in Path('/Applications').glob('Xcode_26*.app') if re.fullmatch(r'Xcode_26(?:\.\d+)*', app.stem)}
+          if not versions:
+              raise SystemExit('No stable Xcode 26 available')
+          print(versions[max(versions)] / 'Contents/Developer')
+          PY
+          )
+          DEVELOPER_DIR="$developer" xcrun --sdk iphoneos --show-sdk-version | grep '^26\.'
+          echo "DEVELOPER_DIR=$developer" >> "$GITHUB_ENV"
       - name: Run native profile, history and inbox checks
         run: python3 .github/checks/native_candidate.py .
       - name: Generate project
