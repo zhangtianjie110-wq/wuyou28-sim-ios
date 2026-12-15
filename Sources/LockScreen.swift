@@ -32,7 +32,7 @@ extension Model {
                 guard state.issue >= activity.content.state.issue else { return }
                 await activity.update(content)
             }
-        } else {
+        } else if !PushRegistration.shared.dismissedThisSession {
             let activity = (try? Activity.request(attributes: DrawActivityAttributes(), content: content, pushType: .token))
                 ?? (try? Activity.request(attributes: DrawActivityAttributes(), content: content))
             PushRegistration.shared.observe(activity)

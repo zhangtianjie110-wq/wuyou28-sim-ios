@@ -49,15 +49,24 @@ actor LiveFeed {
     }()
     private var index = HistoryIndex()
     private var checkpoint = 0
+    private var refreshGeneration = 0
     private var recentDraws: [Draw] = []
-    private var cache: URL { URL.cachesDirectory.appending(path: "sim-history-v1.json") }
-    private var deltaCache: URL { URL.cachesDirectory.appending(path: "sim-history-v1.delta") }
+    private let cache: URL
+    private let deltaCache: URL
+    private let transport: (@Sendable (URLRequest) async throws -> Data)?
 
-    init(origin: URL) { self.origin = origin }
+    init(origin: URL, directory: URL = .cachesDirectory,
+         transport: (@Sendable (URLRequest) async throws -> Data)? = nil) {
+        self.origin = origin
+        cache = directory.appending(path: "sim-history-v1.json")
+        deltaCache = directory.appending(path: "sim-history-v1.delta")
+        self.transport = transport
+    }
 
     private func request(_ path: String) async throws -> Data {
         guard origin.scheme == "https", let url = URL(string: path, relativeTo: origin) else { throw URLError(.badURL) }
         let request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        if let transport { return try await transport(request) }
         let (data, response) = try await session.data(for: request)
         try Task.checkCancellation()
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
@@ -110,12 +119,15 @@ actor LiveFeed {
     }
 
     func refresh(verifyRecent: Bool) async throws -> FeedUpdate {
+        refreshGeneration += 1
+        let generation = refreshGeneration
         let started = Date()
         let cursorKey = "simHistoryAuditOffsetV1"
         let saved = UserDefaults.standard.integer(forKey: cursorKey)
         let offset = index.sums.indices.contains(saved) ? saved : 0
         let check = verifyRecent && !recentDraws.isEmpty ? "&verify_recent=true&audit=\(offset)" : ""
         let data = try await request("/api/public/draw-history?after=\(index.sums.count)\(check)")
+        guard generation == refreshGeneration else { throw CancellationError() }
         let received = Date()
         let snapshot: Snapshot
         do {
@@ -132,6 +144,7 @@ actor LiveFeed {
             try Task.checkCancellation()
             let retryStarted = Date()
             let full = try await request("/api/public/draw-history?after=0")
+            guard generation == refreshGeneration else { throw CancellationError() }
             let retryReceived = Date()
             let replacement = try JSONDecoder().decode(Snapshot.self, from: full)
             var rebuilt = HistoryIndex()
@@ -156,7 +169,9 @@ actor LiveFeed {
     }
 
     private func update(_ snapshot: Snapshot, recent: [Draw], started: Date, received: Date) -> FeedUpdate {
-        let deadline = started.addingTimeInterval(Double(snapshot.seconds) + received.timeIntervalSince(started) / 2)
+        let elapsed = received.timeIntervalSince(started)
+        let compensation = (0...120).contains(elapsed) ? elapsed / 2 : 0
+        let deadline = received.addingTimeInterval(Double(snapshot.seconds) - compensation)
         return FeedUpdate(index: index, recent: recent, deadline: deadline,
                           maintenanceUntil: snapshot.maintenanceUntil)
     }

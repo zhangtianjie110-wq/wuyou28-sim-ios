@@ -21,6 +21,7 @@ final class PushRegistration {
     private var allowed = false
     private var lastAttempt: ContinuousClock.Instant?
     private var activityID: String?
+    private(set) var dismissedThisSession = false
     private var tokenTask: Task<Void, Never>?
     private var stateTask: Task<Void, Never>?
 
@@ -58,6 +59,7 @@ final class PushRegistration {
             for await state in activity.activityStateUpdates {
                 guard !Task.isCancelled, activityID == activity.id else { return }
                 if state == .dismissed || state == .ended {
+                    if state == .dismissed { dismissedThisSession = true }
                     observe(nil)
                     return
                 }

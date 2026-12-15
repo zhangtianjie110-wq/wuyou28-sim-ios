@@ -9,11 +9,21 @@ def fixture(root):
         return (root / 'Sources' / name).read_text(encoding='utf8')
 
     model = read('Model.swift')
-    types = model[model.index('struct Draw:'):model.index('struct CondFilter:')]
+    types = model[model.index('struct Draw:'):model.index('enum Sheet:')]
+    conditions = read('Conditions.swift')
+    logic = conditions[conditions.index('struct Condition:'):conditions.index('struct ConditionsView:')]
+    cache = model[model.index('    private var history ='):model.index('    private var clock:')]
+    stats = model[model.index('    func summary('):model.index('    func analyse(')]
+    dates = model[model.index('    nonisolated static func dayKey'):model.index('    var task:')]
     feed = read('Data/LiveFeed.swift')
     return '\n'.join(['import Foundation', types, read('Data/HistoryIndex.swift'),
                       read('Data/LocalPassword.swift'), read('Data/LocalProfile.swift'),
-                      read('Data/PresentedHits.swift'), feed,
+                      read('Data/PresentedHits.swift'), feed, logic,
+                      'final class Model {', cache, stats, dates,
+                      'var condCache = [String: [Condition]](), draws = [Draw](), starred = [String]()',
+                      'var condKind = 1, condFirst = 0, condDir = -1, condHomeKind = 0',
+                      'var condQuery = "", filter: CondFilter?',
+                      'func append(_ values: Data) { history.append(values) }', '}',
                       Path(__file__).with_name('candidate_checks.swift').read_text(encoding='utf8')])
 
 

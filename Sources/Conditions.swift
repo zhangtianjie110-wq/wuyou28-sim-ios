@@ -70,7 +70,7 @@ extension Model {
 
     private func cached(_ key: String, _ build: () -> [Condition]) -> [Condition] {
         if let list = condCache[key] { return list }
-        if condCache.count > 8 { condCache = [:] }
+        if condCache.count >= 8 { condCache.removeAll(keepingCapacity: true) }
         let list = build()
         condCache[key] = list
         return list
@@ -105,7 +105,9 @@ extension Model {
     }
 
     func conditionCount(_ draft: CondFilter) -> Int {
-        searchPool().map(condition).filter { matches($0, draft) }.count
+        searchPool().reduce(into: 0) { count, numbers in
+            if matches(condition(numbers), draft) { count += 1 }
+        }
     }
 }
 

@@ -2,16 +2,24 @@ import Foundation
 
 final class PresentedHits {
     private let lock = NSLock()
-    private var recent: [String: ContinuousClock.Instant] = [:]
+    private let defaults: UserDefaults?
+    private static let key = "simPresentedHitsV1"
+    private var recent: [String: Date]
 
-    func accept(_ id: String) -> Bool {
+    init(defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        recent = defaults?.dictionary(forKey: Self.key) as? [String: Date] ?? [:]
+    }
+
+    func accept(_ id: String, now: Date = Date()) -> Bool {
         guard id.hasPrefix("hit-") else { return true }
         lock.lock()
         defer { lock.unlock() }
-        let now = ContinuousClock.now
-        recent = recent.filter { $0.value > now }
+        let expiry = now.addingTimeInterval(600)
+        recent = recent.filter { $0.value > now && $0.value <= expiry }
         guard recent[id] == nil else { return false }
-        recent[id] = now.advanced(by: .seconds(600))
+        recent[id] = expiry
+        defaults?.set(recent, forKey: Self.key)
         return true
     }
 }

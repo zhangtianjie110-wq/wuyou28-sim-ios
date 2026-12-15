@@ -2,7 +2,7 @@ import Foundation
 import UserNotifications
 
 final class HitPresenter: NSObject, UNUserNotificationCenterDelegate {
-    private let hits = PresentedHits()
+    private let hits = PresentedHits(defaults: .standard)
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
