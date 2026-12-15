@@ -19,10 +19,43 @@ extension LiveFeed {
         precondition(matches(after: 8195, through: 8195, favorites: favorites, starts: [:]).isEmpty)
         precondition(index.stats([7, 7, 7]).maximum == 1)
         precondition(index.summary([7, 7]).count == 8194)
+        let boundary = matches(after: 8193, through: 8195, favorites: ["07", "07"], starts: ["07": 8194])
+        precondition(boundary.count == 1 && boundary.first?.0 == 8195)
+        let started = Date(timeIntervalSince1970: 1_767_225_599)
+        let received = started.addingTimeInterval(2)
+        var paused = snapshot
+        paused.maintenanceUntil = "00:30"
+        let waiting = update(paused, recent: recent, started: started, received: received)
+        precondition(waiting.maintenanceUntil == "00:30" && waiting.deadline == started.addingTimeInterval(11))
+        let resumed = update(snapshot, recent: recent, started: received, received: received)
+        precondition(resumed.maintenanceUntil == nil && resumed.deadline == received.addingTimeInterval(10))
     }
 }
 
 @main struct CandidateChecks {
+    static func checkPoints() throws {
+        guard let stake = customPoints("1.005") else { fatalError("Invalid decimal input") }
+        precondition(money(stake) == "+1.01" && money(-stake) == "−1.01")
+        precondition(money(stake, sign: false) == "1.01" && money(stake / 1000) == "0")
+        precondition(customPoints("0.5") == 0.5 && customPoints("10000") == 10000)
+        for invalid in ["", "0.4999", "10000.001", "1.0.5", "1x", "NaN", "-1"] {
+            precondition(customPoints(invalid) == nil)
+        }
+        var total = Decimal.zero
+        for count in 1...1000 {
+            total += stake
+            let cents = (1005 * count + 5) / 10
+            let expected = Decimal(cents) / 100
+            precondition(money(total) == money(expected) && money(-total) == money(-expected))
+        }
+        precondition(total == 1005)
+        let legacy = Data(#"{"tasks":[{"id":1,"nums":[7],"done":1,"total":2,"stake":1.005,"profit":-1.005,"running":true}],"ledger":{"2026-12-15":-1.005}}"#.utf8)
+        let restored = try JSONDecoder().decode(LocalProfile.Simulation.self, from: legacy)
+        let roundTrip = try JSONDecoder().decode(LocalProfile.Simulation.self, from: JSONEncoder().encode(restored))
+        precondition(roundTrip.tasks.first?.stake == stake && roundTrip.tasks.first?.profit == -stake)
+        precondition(roundTrip.ledger["2026-12-15"] == -stake)
+    }
+
     static func checkSimulation(_ root: URL, directory: URL, profile: LocalProfile) throws {
         let day = "2026-12-15"
         let task = SimTask(id: 1, nums: [7], done: 1, total: 3, stake: 0.5, profit: -0.5)
@@ -142,6 +175,7 @@ extension LiveFeed {
         try checkInbox(root, directory: folders[0], profile: profile)
         try checkSimulation(root, directory: folders[0], profile: profile)
         try checkHistory()
+        try checkPoints()
         try Data([0]).write(to: folders[0].appendingPathComponent("stars"))
         precondition(profile.read("stars", fallback: [String]()) == ["07"])
         precondition(LocalProfile(name: "second", root: root).read("stars", fallback: [String]()).isEmpty)

@@ -9,7 +9,7 @@ final class LocalProfile {
 
     struct Simulation: Codable {
         var tasks: [SimTask] = []
-        var ledger: [String: Double] = [:]
+        var ledger: [String: Decimal] = [:]
     }
 
     private var simulationUnavailable = false
@@ -21,7 +21,7 @@ final class LocalProfile {
         }
         if let saved = read("simulationV1", fallback: Simulation?.none) { return saved }
         let tasks = read("tasks", fallback: [SimTask]?.none)
-        let ledger = read("ledger", fallback: [String: Double]?.none)
+        let ledger = read("ledger", fallback: [String: Decimal]?.none)
         simulationUnavailable = exists("simulationV1") || (tasks == nil && exists("tasks")) || (ledger == nil && exists("ledger"))
         guard !simulationUnavailable else { return Simulation() }
         let fallback = legacy()

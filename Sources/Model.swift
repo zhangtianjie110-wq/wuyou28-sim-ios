@@ -35,13 +35,21 @@ func oddsOf(_ nums: [Int]) -> Int { nums.reduce(1) { $0 * (1000 / ways($1)) } }
 func joinCode(_ nums: [Int]) -> String { nums.map { String(format: "%02d", $0) }.joined() }
 func joinKey(_ nums: [Int]) -> String { nums.map { String(format: "%02d", $0) }.joined(separator: " ") }
 func parseKey(_ key: String) -> [Int] { key.split(separator: " ").compactMap { Int($0) } }
-func money(_ value: Double, sign: Bool = true) -> String {
-    let v = (value * 100).rounded() / 100
-    var text = String(format: "%.2f", abs(v))
-    while text.hasSuffix("0") { text.removeLast() }
-    if text.hasSuffix(".") { text.removeLast() }
-    if v < 0 { return "−" + text }
-    return sign && v > 0 ? "+" + text : text
+func customPoints(_ text: String) -> Decimal? {
+    guard text.range(of: #"\A(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\z"#, options: .regularExpression) != nil,
+          let value = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")),
+          value >= 0.5, value <= 10000 else { return nil }
+    return value
+}
+
+func money(_ value: Decimal, sign: Bool = true) -> String {
+    var original = value
+    var rounded = Decimal.zero
+    NSDecimalRound(&rounded, &original, 2, .plain)
+    if rounded == 0 { return "0" }
+    let text = NSDecimalNumber(decimal: abs(rounded)).stringValue
+    if rounded < 0 { return "−" + text }
+    return sign ? "+" + text : text
 }
 
 struct Summary { let current: Int; let average: Int; let count: Int; let odds: Int; let mean: Double }
@@ -53,8 +61,8 @@ struct SimTask: Codable, Identifiable {
     var nums: [Int]
     var done = 0
     var total: Int
-    var stake: Double
-    var profit: Double = 0
+    var stake: Decimal
+    var profit: Decimal = 0
     var running = true
     var ended: Bool { done >= total }
 }
@@ -144,9 +152,9 @@ final class Model: ObservableObject {
 
     @Published private var simulation = LocalProfile.Simulation()
     var tasks: [SimTask] { simulation.tasks }
-    var ledger: [String: Double] { simulation.ledger }
+    var ledger: [String: Decimal] { simulation.ledger }
 
-    func saveTasks(_ list: [SimTask], ledger: [String: Double]? = nil) -> Bool {
+    func saveTasks(_ list: [SimTask], ledger: [String: Decimal]? = nil) -> Bool {
         let next = LocalProfile.Simulation(tasks: list, ledger: ledger ?? simulation.ledger)
         if let profile, !profile.saveSimulation(next) { return false }
         simulation = next
@@ -233,12 +241,12 @@ final class Model: ObservableObject {
         favoriteStarts = savedStarts.filter { seenStars.contains($0.key) && $0.value >= 0 }
         var restored = local.restoreSimulation(legacy: LocalProfile.Simulation(
             tasks: migrate ? load("tasks", [SimTask]()) : [],
-            ledger: migrate ? load("ledger", [String: Double]()) : [:]))
+            ledger: migrate ? load("ledger", [String: Decimal]()) : [:]))
         var seenTasks = Set<Int>()
         restored.tasks = restored.tasks.filter { task in
             task.id > 0 && (1...3).contains(task.nums.count) &&
             task.nums.allSatisfy { (0...27).contains($0) } && (1...1000).contains(task.total) &&
-            (0...task.total).contains(task.done) && (0.5...10000).contains(task.stake) &&
+            (0...task.total).contains(task.done) && task.stake >= 0.5 && task.stake <= 10000 &&
             task.profit.isFinite && seenTasks.insert(task.id).inserted
         }
         restored.ledger = restored.ledger.filter {
@@ -588,13 +596,13 @@ final class Model: ObservableObject {
 
     private func runSimulation() {
         var list = tasks
-        var change = 0.0
+        var change = Decimal.zero
         var played = false
         var hits: [[Int]] = []
         for i in list.indices where list[i].running && !list[i].ended {
             let t = list[i]
             let hit = t.nums.allSatisfy { Int.random(in: 0..<1000) < ways($0) }   // 每一关各开一次
-            let delta = hit ? t.stake * Double(oddsOf(t.nums)) - t.stake : -t.stake
+            let delta = hit ? t.stake * Decimal(oddsOf(t.nums) - 1) : -t.stake
             list[i].done += 1
             list[i].profit += delta
             if list[i].ended { list[i].running = false }
@@ -613,10 +621,10 @@ final class Model: ObservableObject {
     }
 
     /// 同一组号码只有一个任务，再次开始就用新设置重新跑
-    func startTask(stake: Double, rounds: Int) {
+    func startTask(stake: Decimal, rounds: Int) {
         let nums = newNumbers
         guard (1...3).contains(nums.count), nums.allSatisfy({ (0...27).contains($0) }),
-              (1...1000).contains(rounds), (0.5...10000).contains(stake), stake.isFinite else { return }
+              (1...1000).contains(rounds), stake >= 0.5, stake <= 10000, stake.isFinite else { return }
         var list = tasks
         if let i = tasks.firstIndex(where: { $0.nums == nums }) {
             list[i] = SimTask(id: tasks[i].id, nums: nums, total: rounds, stake: stake)

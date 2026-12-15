@@ -2,7 +2,7 @@ import SwiftUI
 
 private let upColor = Color(0xe5362c, 0xff6b62)
 private let downColor = Color(0x14a58c, 0x35c9b0)
-private func tone(_ v: Double) -> Color { v > 0 ? upColor : v < 0 ? downColor : Theme.muted }
+private func tone(_ v: Decimal) -> Color { v > 0 ? upColor : v < 0 ? downColor : Theme.muted }
 private let stages = ["第一关", "第二关", "第三关"]
 
 /// 周一开头的日历
@@ -22,7 +22,7 @@ struct Days {
         let monday = c.date(byAdding: .day, value: -back - 7, to: c.startOfDay(for: date))!
         return (0..<14).map { c.date(byAdding: .day, value: $0, to: monday) }
     }
-    static func monthSum(_ ledger: [String: Double], _ date: Date) -> Double {
+    static func monthSum(_ ledger: [String: Decimal], _ date: Date) -> Decimal {
         let prefix = String(Model.dayKey(date).prefix(7))
         return ledger.filter { $0.key.hasPrefix(prefix) }.values.reduce(0, +)
     }
@@ -240,7 +240,8 @@ struct SimView: View {
 struct SimPanel: View {
     @EnvironmentObject private var model: Model
     let editing: SimTask?
-    @State private var stake: Double
+    private static let presets: [Decimal] = [0.5, 1, 2, 5]
+    @State private var stake: Decimal
     @State private var rounds: Int
     @State private var customStake: Bool
     @State private var customRounds: Bool
@@ -253,9 +254,9 @@ struct SimPanel: View {
         let r = editing?.total ?? 50
         _stake = State(initialValue: s)
         _rounds = State(initialValue: r)
-        _customStake = State(initialValue: ![0.5, 1, 2, 5].contains(s))
+        _customStake = State(initialValue: !Self.presets.contains(s))
         _customRounds = State(initialValue: ![20, 50, 100, 200].contains(r))
-        _stakeText = State(initialValue: money(s, sign: false))
+        _stakeText = State(initialValue: NSDecimalNumber(decimal: s).stringValue)
         _roundsText = State(initialValue: "\(r)")
     }
 
@@ -269,9 +270,9 @@ struct SimPanel: View {
                 }
                 Text("赔率 \(oddsOf(model.newNumbers)) · 中了全部滚到下一关").font(.system(size: 13)).foregroundStyle(Theme.muted)
             }
-            field("模拟积分", options: [0.5, 1, 2, 5].map { money($0, sign: false) },
-                  selected: customStake ? nil : [0.5, 1, 2, 5].firstIndex(of: stake), custom: customStake, text: $stakeText, decimal: true) { i in
-                if let i { stake = [0.5, 1, 2, 5][i]; customStake = false } else { customStake = true }
+            field("模拟积分", options: Self.presets.map { money($0, sign: false) },
+                  selected: customStake ? nil : Self.presets.firstIndex(of: stake), custom: customStake, text: $stakeText, decimal: true) { i in
+                if let i { stake = Self.presets[i]; customStake = false } else { customStake = true }
             }
             field("轮数", options: ["20", "50", "100", "200"],
                   selected: customRounds ? nil : [20, 50, 100, 200].firstIndex(of: rounds), custom: customRounds, text: $roundsText, decimal: false) { i in
@@ -306,7 +307,7 @@ struct SimPanel: View {
     }
 
     private func confirm() {
-        let s = customStake ? Double(stakeText) ?? 0 : stake
+        let s = customStake ? customPoints(stakeText) ?? 0 : stake
         let r = customRounds ? Int(roundsText) ?? 0 : rounds
         let done = editing?.done ?? 0
         if !(s >= 0.5 && s <= 10000) { return model.show("模拟积分要在 0.5 到 10000 之间") }
