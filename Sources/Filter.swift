@@ -53,6 +53,7 @@ struct FilterPanel: View {
     @EnvironmentObject private var model: Model
     @State var draft: CondFilter
     @State private var matches = 0
+    @State private var countedDraft: CondFilter?
     @State private var ordering: Task<Void, Never>?
 
     init(draft: CondFilter) { _draft = State(initialValue: draft) }
@@ -90,8 +91,19 @@ struct FilterPanel: View {
                 }
             }
         }
-        .onAppear { matches = model.conditionCount(draft) }
-        .onChange(of: draft) { _, value in matches = model.conditionCount(value) }
+        .onChange(of: model.historyRevision, initial: true) { _, _ in updateCount() }
+        .task(id: draft) { @MainActor in
+            guard countedDraft != draft else { return }
+            do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
+            guard !Task.isCancelled, countedDraft != draft else { return }
+            updateCount()
+        }
+        .onDisappear { ordering?.cancel() }
+    }
+
+    private func updateCount() {
+        matches = model.conditionCount(draft)
+        countedDraft = draft
     }
 
     private func spec(_ side: Int) -> WheelSpec {

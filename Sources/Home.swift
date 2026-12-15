@@ -124,10 +124,10 @@ struct HomeView: View {
 
     private var drawFace: some View {
         let last = model.draws[0]
-        let shown = model.flashing ?? model.rolling.map { $0.digits + [$0.sum] } ?? (last.digits + [last.sum])
+        let shown = last.digits + [last.sum]
         return VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("第 \(String(model.drawing ? last.issue + 1 : last.issue)) 期").font(.system(size: 13.5, weight: .bold))
+                Text("第 \(String(model.waitingForDraw ? last.issue + 1 : last.issue)) 期").font(.system(size: 13.5, weight: .bold))
                 Spacer()
                 if model.drawing {
                     HStack(spacing: 7) {
@@ -145,10 +145,12 @@ struct HomeView: View {
                 HStack(spacing: 0) {
                     ForEach(0..<4, id: \.self) { i in
                         VStack(spacing: 8) {
-                            if model.rolling != nil {
+                            if model.waitingForDraw {
+                                Ball(text: "", hot: i == 3, font: 27)
+                            } else if model.rolling?.issue == last.issue {
                                 RollingBall(text: "\(shown[i])", hot: i == 3,
                                             distance: g.size.width / 4 * (Double(i) + 0.5) + 39,
-                                            delay: Double(3 - i) * 0.3)
+                                            delay: Double(3 - i) * Model.rollStagger)
                             } else {
                                 Ball(text: "\(shown[i])", hot: i == 3, font: 27)
                             }
@@ -251,7 +253,7 @@ struct RollingBall: View {
         Ball(text: text, hot: hot, font: 27)
             .rotationEffect(.radians(arrived ? 0 : -distance / 31))
             .offset(x: arrived ? 0 : -distance)
-            .onAppear { withAnimation(.timingCurve(0.22, 0.7, 0.3, 1, duration: 1).delay(delay)) { arrived = true } }
+            .onAppear { withAnimation(.timingCurve(0.22, 0.7, 0.3, 1, duration: Model.rollDuration).delay(delay)) { arrived = true } }
     }
 }
 

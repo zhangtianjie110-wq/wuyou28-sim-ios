@@ -10,8 +10,9 @@ struct AnalysisView: View {
                 .overlay(alignment: .trailing) {
                     if model.starred.contains(model.key) {
                         Image(systemName: "star.fill").font(.system(size: 19)).foregroundStyle(Theme.blue)
-                            .frame(width: 42, height: 42).allowsHitTesting(false).padding(.trailing, 4)
+                            .frame(width: 42, height: 42).padding(.trailing, 4)
                             .background(Circle().fill(Theme.white).padding(.trailing, 4))
+                            .allowsHitTesting(false)
                     }
                 }
             SegmentBar(items: ["一串", "二串", "三串"], selected: model.segment - 1) { model.segment = $0 + 1; model.slot = $0 }
@@ -19,9 +20,7 @@ struct AnalysisView: View {
             chartCard(s)
             tiles(s)
             BigButton(title: "开始模拟") {
-                model.newNumbers = model.picked
-                model.go(tab: .sim)
-                model.open(.simNew)
+                model.simulate(model.picked)
             }
         }
         .padding(.horizontal, 16)

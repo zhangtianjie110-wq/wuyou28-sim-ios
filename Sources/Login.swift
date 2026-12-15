@@ -61,7 +61,7 @@ struct LoginView: View {
                 }
             }.buttonStyle(.plain)
             Spacer()
-            Button { model.show("离线版忘记密码请删掉 App 重装") } label: {
+            Button { model.show("离线版无法找回密码，请勿卸载以免丢失数据") } label: {
                 Text("忘记密码？").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.blue)
             }.buttonStyle(.plain)
         }

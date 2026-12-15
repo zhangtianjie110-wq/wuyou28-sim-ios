@@ -54,3 +54,24 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+  Wuyou28UITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: Wuyou28Sim
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.wuyou28.sim.uitests
+        TEST_TARGET_NAME: Wuyou28Sim
+        SWIFT_VERSION: '5.0'
+schemes:
+  Wuyou28Interactions:
+    build:
+      targets:
+        Wuyou28Sim: all
+        Wuyou28UITests: [test]
+    test:
+      config: Debug
+      targets: [Wuyou28UITests]

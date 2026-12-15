@@ -45,7 +45,7 @@ struct Carousel<Card: View>: View {
     private func go(to value: Int) {
         guard position != value else { return }
         let from = position ?? 0
-        if abs(from - value) <= 1 { withAnimation { position = value }; return }
+        if abs(from - value) <= 1 { flying = nil; withAnimation { position = value }; return }
         flying = value
         var still = Transaction()
         still.disablesAnimations = true
@@ -87,7 +87,7 @@ struct HeroNumber: View {
                 Ball(text: label, size: compact ? 64 : 82, hot: true,
                      font: label.count > 4 ? (compact ? 14 : 17) : label.count > 2 ? (compact ? 19 : 23) : (compact ? 28 : 34))
                     .padding(.top, compact ? 6 : 12).padding(.bottom, 4)
-                Text("\(value)").font(.system(size: compact ? 58 : 84, weight: .bold)).monospacedDigit()
+                Text(String(value)).font(.system(size: compact ? 58 : 84, weight: .bold)).monospacedDigit()
                     .foregroundStyle(Theme.blue).lineLimit(1).minimumScaleFactor(0.4)
                 Text("期未出").font(.system(size: 13)).foregroundStyle(Theme.muted)
                 HStack(spacing: 8) {

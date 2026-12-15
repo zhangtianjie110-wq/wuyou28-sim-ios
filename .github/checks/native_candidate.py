@@ -1,4 +1,5 @@
 from pathlib import Path
+from shutil import copyfile
 from subprocess import run
 from tempfile import TemporaryDirectory
 import sys
@@ -35,5 +36,6 @@ if __name__ == '__main__':
         source = folder / 'Candidate.swift'
         source.write_text(fixture(Path(sys.argv[1])), encoding='utf8')
         binary = folder / 'verify'
+        copyfile(Path(sys.argv[1]) / 'Resources' / 'ConditionIDs.txt', folder / 'ConditionIDs.txt')
         run(['xcrun', 'swiftc', '-O', '-parse-as-library', str(source), '-o', str(binary)], check=True)
         run([str(binary), work], check=True)

@@ -16,7 +16,7 @@ extension Model {
             issue: last.issue, digits: last.digits,
             openedAt: next.addingTimeInterval(-Double(Model.interval)), nextAt: next,
             resume: maintenance > 0 ? maintenanceEnd : "")
-        let content = ActivityContent(state: state, staleDate: late ? nil : next)
+        let content = ActivityContent(state: state, staleDate: late ? nil : next.addingTimeInterval(DrawTiming.grace))
         let existing = Activity<DrawActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
         if let activity = existing.max(by: { $0.content.state.issue < $1.content.state.issue }) {
             for extra in existing where extra.id != activity.id {

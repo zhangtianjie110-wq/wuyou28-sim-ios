@@ -58,17 +58,18 @@ struct BottomPanel<Content: View>: View {
     @EnvironmentObject private var model: Model
     var title: String?
     @ViewBuilder var content: () -> Content
-    @State private var pull: CGFloat = 0
+    @GestureState(resetTransaction: Transaction(animation: .easeOut(duration: 0.2))) private var pull: CGFloat = 0
     var body: some View {
         VStack(spacing: 14) {
             // 按住小横条往下拖可以关闭（不保存改动）
             Capsule().fill(Theme.muted.opacity(0.4)).frame(width: 36, height: 5)
                 .frame(maxWidth: .infinity).padding(.vertical, 6).contentShape(Rectangle()).padding(.vertical, -6)
                 .gesture(DragGesture(coordinateSpace: .global)
-                    .onChanged { pull = max(0, $0.translation.height) }
+                    .updating($pull) { value, distance, _ in
+                        distance = max(0, value.translation.height)
+                    }
                     .onEnded { v in
                         if v.translation.height > 90 { model.close() }
-                        else { withAnimation(.spring(duration: 0.25)) { pull = 0 } }
                     })
             if let title {
                 HStack {

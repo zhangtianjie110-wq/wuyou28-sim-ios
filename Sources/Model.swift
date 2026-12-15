@@ -2,6 +2,10 @@ import SwiftUI
 import UserNotifications
 import Network
 
+private extension UNAuthorizationStatus {
+    var permitsAlerts: Bool { self == .authorized || self == .provisional || self == .ephemeral }
+}
+
 #if DEBUG
 struct Seeded: RandomNumberGenerator {
     var state: UInt64
@@ -93,6 +97,19 @@ struct CondFilter: Codable, Equatable {
     }
 }
 
+enum DrawTiming {
+    static let grace: TimeInterval = 10
+
+    static func deadline(previous: Date, received: Date, sameIssue: Bool, now: Date) -> Date {
+        guard sameIssue, previous != .distantPast, received <= now else { return received }
+        return min(previous, received)
+    }
+
+    static func delayed(deadline: Date, now: Date) -> Bool {
+        now.timeIntervalSince(deadline) >= grace
+    }
+}
+
 enum Sheet: Equatable { case period, count, keypad, filter, simNew, simEdit, calendar }
 enum Screen: Equatable { case tabs, messages }
 enum Tab: Int, CaseIterable {
@@ -124,8 +141,10 @@ final class Model: ObservableObject {
 
     @Published var draws: [Draw] = []       // 新的在前
     @Published var seconds = 0
-    @Published var drawing = false
-    @Published var flashing: [Int]?
+    @Published private(set) var waitingForDraw = false
+    var drawing: Bool { waitingForDraw || rolling != nil }
+    nonisolated static let rollDuration = 0.58
+    nonisolated static let rollStagger = 0.12
     @Published var rolling: Draw?
     @Published var landed: Int?
     @Published var period: Int = load("period", 20) { didSet { save("period", period) } }
@@ -199,8 +218,12 @@ final class Model: ObservableObject {
     private let network = NWPathMonitor()
     private var connected: Bool?
     private var history = HistoryIndex() {
-        didSet { clearStatistics() }
+        didSet {
+            clearStatistics()
+            historyRevision += 1
+        }
     }
+    private(set) var historyRevision = 0
     private var gapCache: [[Int]: Stats] = [:]
     private var missCache: [MissItem]?
     private var shares: [[Int]: Double] = [:]
@@ -287,7 +310,7 @@ final class Model: ObservableObject {
             loggedIn = true
         }
         loading = true
-        Task.detached(priority: .utility) { _ = ConditionCatalog.ids.count }
+        Task.detached(priority: .utility) { _ = ConditionCatalog.searchable.count }
         UNUserNotificationCenter.current().delegate = presenter
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated {
@@ -331,7 +354,7 @@ final class Model: ObservableObject {
             guard requestIfNeeded else { return }
             remindHit = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) == true
         } else {
-            remindHit = status == .authorized || status == .provisional || status == .ephemeral
+            remindHit = status.permitsAlerts
         }
         PushRegistration.shared.setPermission(remindHit)
     }
@@ -383,7 +406,12 @@ final class Model: ObservableObject {
         if maintenance > 0 {
             if maintenance != remaining { maintenance = remaining }
         } else if seconds != remaining { seconds = remaining }
-        if remaining == 0 && !late { late = true; refreshRequested = true }
+        let expired = remaining == 0
+        let delayed = expired && DrawTiming.delayed(deadline: deadline, now: Date())
+        if expired && !waitingForDraw && !late { refreshRequested = true }
+        if late != delayed { late = delayed }
+        let waiting = expired && !delayed
+        if waitingForDraw != waiting { waitingForDraw = waiting }
     }
 
     private func pollIfNeeded() {
@@ -405,7 +433,10 @@ final class Model: ObservableObject {
             do {
                 let update = try await client.refresh(verifyRecent: verify)
                 let previous = draws.first?.issue
-                deadline = update.deadline
+                let now = Date()
+                let sameIssue = update.recent.first?.issue == nil || update.recent.first?.issue == previous
+                deadline = DrawTiming.deadline(previous: deadline, received: update.deadline,
+                                               sameIssue: sameIssue && update.maintenanceUntil == nil, now: now)
                 let remaining = max(0, Int(deadline.timeIntervalSinceNow.rounded(.up)))
                 if let resume = update.maintenanceUntil, maintenanceEnd != resume { maintenanceEnd = resume }
                 let maintenanceSeconds = update.maintenanceUntil == nil ? 0 : remaining
@@ -413,25 +444,29 @@ final class Model: ObservableObject {
                 Model.interval = max(150, maintenance > 0 ? 150 : remaining)
                 let countdown = maintenance > 0 ? 0 : remaining
                 if seconds != countdown { seconds = countdown }
-                if late != (remaining == 0) { late = remaining == 0 }
                 if let latest = update.recent.first {
-                    if let previous, latest.issue == previous + 1, !offline, !loading, maintenance == 0,
-                       !UIAccessibility.isReduceMotionEnabled, UIApplication.shared.applicationState == .active {
-                        await animateDraw(latest)
-                    }
                     history = update.index
                     draws = update.recent
+                    if let previous, latest.issue == previous + 1, !offline, !loading, maintenance == 0,
+                       remaining > 0, tab == .home, screen == .tabs,
+                       !UIAccessibility.isReduceMotionEnabled, UIApplication.shared.applicationState == .active {
+                        animateDraw(latest)
+                    }
                 }
                 guard !draws.isEmpty else { throw URLError(.cannotParseResponse) }
+                if loading { loading = false }
+                if offline != (connected == false) { offline = connected == false }
+                updateTime()
                 if inboxNeedsRetry { flushMessages() }
                 if let active = profile, checkedIssue < history.sums.count {
-                    let favorites = starred
+                    let savedFavorites = starred
+                    let favorites = savedFavorites.filter { ConditionCatalog.includes(parseKey($0)) }
                     let starts = favoriteStarts
                     let latest = history.sums.count
                     while checkedIssue < latest && !inboxNeedsRetry {
                         let end = checkedIssue == 0 || favorites.isEmpty ? latest : min(checkedIssue + 4096, latest)
                         let matches = await client.matches(after: checkedIssue, through: end, favorites: favorites, starts: starts)
-                        guard !Task.isCancelled, profile === active, favorites == starred, starts == favoriteStarts else {
+                        guard !Task.isCancelled, profile === active, savedFavorites == starred, starts == favoriteStarts else {
                             refreshRequested = true
                             break
                         }
@@ -439,9 +474,6 @@ final class Model: ObservableObject {
                         if end < latest { await Task.yield() }
                     }
                 }
-                if offline != (connected == false) { offline = connected == false }
-                if loading { loading = false }
-                updateTime()
                 syncLockScreen()
                 if verify { nextAudit = Date().addingTimeInterval(300) }
                 let wait = late ? min(15, retryDelay) : min(maintenance > 0 ? 120 : 45, max(1, Int(deadline.timeIntervalSinceNow)))
@@ -456,20 +488,16 @@ final class Model: ObservableObject {
         }
     }
 
-    private func animateDraw(_ next: Draw) async {
-        drawing = true
-        for _ in 0..<20 {                      // 1.8 秒：号码乱跳
-            flashing = [Int.random(in: 0...9), Int.random(in: 0...9), Int.random(in: 0...9), Int.random(in: 0...27)]
-            try? await Task.sleep(for: .milliseconds(90))
-        }
-        rolling = next                         // 2.5 秒：结果从左滚入，和值先到
-        flashing = nil
-        try? await Task.sleep(for: .milliseconds(2500))
-        landed = next.issue
-        rolling = nil
-        drawing = false
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+    private func animateDraw(_ next: Draw) {
+        rolling = next
         Task {
+            try? await Task.sleep(for: .seconds(Self.rollDuration + 3 * Self.rollStagger))
+            guard rolling?.issue == next.issue else { return }
+            rolling = nil
+            guard draws.first?.issue == next.issue, tab == .home, screen == .tabs,
+                  UIApplication.shared.applicationState == .active else { return }
+            landed = next.issue
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
             try? await Task.sleep(for: .milliseconds(1500))
             if landed == next.issue { landed = nil }
         }
@@ -482,9 +510,7 @@ final class Model: ObservableObject {
             let code = joinCode(nums)
             let detail = nums.map(String.init).joined(separator: " - ") + " · 第 \(issue) 期"
             additions.append(Message(code: code, title: "\(code) 收藏开奖", detail: detail))
-            guard issue == latest, issue == history.sums.count else { continue }
-            let hour = Calendar.current.component(.hour, from: Date())
-            if remindHit && !(remindQuiet && (hour >= 23 || hour < 8)) {
+            if issue == latest, issue == history.sums.count, canNotifyFavorite {
                 let content = UNMutableNotificationContent()
                 content.title = "收藏组合 \(code) 开出了"
                 content.body = detail
@@ -558,8 +584,10 @@ final class Model: ObservableObject {
 
     /// 带着这组号码去模拟页并打开「开始模拟」
     func simulate(_ nums: [Int]) {
+        guard sheet == nil else { return }
         newNumbers = nums
-        go(tab: .sim)
+        if screen != .tabs { screen = .tabs }
+        if tab != .sim { tab = .sim }
         open(.simNew)
     }
 
@@ -649,17 +677,20 @@ final class Model: ObservableObject {
 
     // MARK: 账号（只存在本机）
 
+    private var canNotifyFavorite: Bool {
+        remindHit && (!remindQuiet || (8..<23).contains(Calendar.current.component(.hour, from: Date())))
+    }
+
     private func deliver(_ request: UNNotificationRequest, issue: Int, favorite: String) {
         Task { [weak self, weak owner = profile] in
             let center = UNUserNotificationCenter.current()
             for attempt in 0...1 {
                 let status = await center.notificationSettings().authorizationStatus
-                guard status == .authorized || status == .provisional || status == .ephemeral,
-                      !Task.isCancelled, let self, let owner, self.profile === owner, self.remindHit,
-                      self.starred.contains(favorite), issue > (self.favoriteStarts[favorite] ?? 0),
+                guard status.permitsAlerts,
+                      !Task.isCancelled, let self, let owner, self.profile === owner, self.canNotifyFavorite,
+                      self.starred.contains(favorite), ConditionCatalog.includes(parseKey(favorite)),
+                      issue > (self.favoriteStarts[favorite] ?? 0),
                       self.draws.first?.issue == issue else { return }
-                let hour = Calendar.current.component(.hour, from: Date())
-                if self.remindQuiet && (hour >= 23 || hour < 8) { return }
                 do {
                     try await center.add(request)
                     return
@@ -740,6 +771,10 @@ final class Model: ObservableObject {
         maintenance = name == "maint" ? 24 * 60 : 0
         let screens: [String: Screen] = ["msg": .messages]
         if let s = screens[name] { screen = s }
+        if name == "msg" {
+            messages = [Message(code: "0315", title: "0315 收藏开奖", detail: "03 - 15"),
+                        Message(title: "系统消息", detail: "消息中心已支持分类查看")]
+        }
         let sheets: [String: Sheet] = ["period": .period, "count": .count, "keypad": .keypad, "filter": .filter,
                                        "simnew": .simNew, "simedit": .simEdit, "calendar": .calendar]
         if let s = sheets[name] { sheet = s }

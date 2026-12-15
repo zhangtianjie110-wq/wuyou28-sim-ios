@@ -216,8 +216,9 @@ struct EmptyState: View {
 
 /// 从屏幕左边缘往右滑返回
 struct SwipeBack: ViewModifier {
+    static let edge: CGFloat = 28
     let action: () -> Void
-    @State private var offset: CGFloat = 0
+    @GestureState(resetTransaction: Transaction(animation: .easeOut(duration: 0.2))) private var offset: CGFloat = 0
     @State private var width: CGFloat = 390
     func body(content: Content) -> some View {
         content
@@ -225,13 +226,16 @@ struct SwipeBack: ViewModifier {
             .onGeometryChange(for: CGFloat.self, of: { $0.size.width }, action: { width = $0 })
             .simultaneousGesture(
                 DragGesture(minimumDistance: 10, coordinateSpace: .global)
-                    .onChanged { v in if v.startLocation.x < 28 { offset = max(0, v.translation.width) } }
+                    .updating($offset) { value, distance, _ in
+                        guard value.startLocation.x < Self.edge else { return }
+                        guard distance > 0 || value.translation.width > abs(value.translation.height) else { return }
+                        distance = min(width, max(0, value.translation.width))
+                    }
                     .onEnded { v in
-                        guard v.startLocation.x < 28 else { return }
+                        guard v.startLocation.x < Self.edge, v.translation.width > abs(v.translation.height) else { return }
                         if v.translation.width > width / 3 || (v.translation.width > 40 && v.velocity.width > 500) {
                             action()
                         }
-                        withAnimation(.spring(duration: 0.25)) { offset = 0 }
                     }
             )
     }

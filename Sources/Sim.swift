@@ -239,7 +239,7 @@ struct SimView: View {
 /// 开始模拟 / 修改模拟
 struct SimPanel: View {
     @EnvironmentObject private var model: Model
-    let editing: SimTask?
+    @State private var editing: SimTask?
     private static let presets: [Decimal] = [0.5, 1, 2, 5]
     @State private var stake: Decimal
     @State private var rounds: Int
@@ -249,7 +249,7 @@ struct SimPanel: View {
     @State private var roundsText: String
 
     init(editing: SimTask?) {
-        self.editing = editing
+        _editing = State(initialValue: editing)
         let s = editing?.stake ?? 0.5
         let r = editing?.total ?? 50
         _stake = State(initialValue: s)
@@ -309,12 +309,13 @@ struct SimPanel: View {
     private func confirm() {
         let s = customStake ? customPoints(stakeText) ?? 0 : stake
         let r = customRounds ? Int(roundsText) ?? 0 : rounds
-        let done = editing?.done ?? 0
+        var list = model.tasks
+        let index = editing.flatMap { original in list.firstIndex { $0.id == original.id } }
+        if editing != nil && index == nil { return model.close() }
+        let done = index.map { list[$0].done } ?? 0
         if !(s >= 0.5 && s <= 10000) { return model.show("模拟积分要在 0.5 到 10000 之间") }
         if !(r > done && r <= 1000) { return model.show("轮数要大于 \(done)，最多 1000") }
-        if let editing {
-            var list = model.tasks
-            guard let index = list.firstIndex(where: { $0.id == editing.id }), r > list[index].done else { return }
+        if let index {
             list[index].stake = s
             list[index].total = r
             guard model.saveTasks(list) else { return }

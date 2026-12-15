@@ -184,19 +184,55 @@ extension LiveFeed {
         precondition(Model.dayKey(midnight.addingTimeInterval(-1), timeZone: utc) == "2025-12-31")
         precondition(Model.dayKey(midnight, timeZone: TimeZone(secondsFromGMT: -3600)!) == "2025-12-31")
         let model = Model()
-        precondition(model.allConditions().map { $0.nums } == (0..<28).map { [0, $0] })
-        model.append(Data([0, 1, 0, 1, 0, 2]))
-        precondition(model.allConditions().first?.nums == [0, 1])
+        precondition(ConditionCatalog.ids.count == 5870 && ConditionCatalog.ids[[0, 9]] == "0001")
+        precondition(model.allConditions().map { $0.nums } == (9...17).map { [0, $0] })
+        model.condKind = 0
+        model.condQuery = "0315"
+        precondition(Set(model.allConditions().map(\.id)) == Set(["0064", "0315", "0397", "2562"]))
+        model.condQuery = ""
+        model.condKind = 1
+        model.append(Data([0, 9, 0, 9, 0, 2]))
+        precondition(model.allConditions().first?.nums == [0, 9])
+        model.condDir = 1
+        precondition(model.allConditions().last?.nums == [0, 9])
         var filter = CondFilter()
         filter.curLo = 1
         filter.curHi = 1
         precondition(model.conditionCount(filter) == 1)
         model.filter = filter
-        precondition(model.allConditions().map { $0.nums } == [[0, 1]])
-        precondition(model.stats([0, 1]).count == 2 && model.missItems()[1].current == 2)
-        model.append(Data([0, 1]))
-        precondition(model.allConditions().isEmpty && model.stats([0, 1]).count == 3)
-        precondition(model.missItems()[1].current == 0)
+        precondition(model.allConditions().map { $0.nums } == [[0, 9]])
+        precondition(model.stats([0, 9]).count == 2 && model.missItems()[9].current == 2)
+        let revision = model.historyRevision
+        model.append(Data([0, 9]))
+        precondition(model.historyRevision > revision && model.conditionCount(filter) == 0)
+        precondition(model.allConditions().isEmpty && model.stats([0, 9]).count == 3)
+        precondition(model.missItems()[9].current == 0)
+        let later = midnight.addingTimeInterval(10)
+        precondition(!DrawTiming.delayed(deadline: midnight, now: midnight.addingTimeInterval(9.99)))
+        precondition(DrawTiming.delayed(deadline: midnight, now: later))
+        precondition(DrawTiming.deadline(previous: midnight, received: later, sameIssue: true, now: later) == midnight)
+        precondition(DrawTiming.deadline(previous: midnight, received: later, sameIssue: false, now: later) == later)
+        precondition(DrawTiming.deadline(previous: .distantPast, received: midnight, sameIssue: true, now: later) == midnight)
+        precondition(DrawTiming.deadline(previous: midnight, received: later, sameIssue: true, now: midnight) == later)
+    }
+    static func checkFavoriteScope() {
+        let model = Model()
+        let saved = ["00", "27", "00 09", "10 15 06", "00 15 06"]
+        model.starred = saved
+        model.condHomeKind = 3
+        let visible = model.homeConditions().map { joinKey($0.nums) }
+        precondition(visible.sorted() == saved.dropLast().sorted())
+        precondition(model.starred == saved)
+        for invalid in [[], [-1], [28], [0, 15, 6], [0, 9, 0, 9]] as [[Int]] {
+            precondition(!ConditionCatalog.includes(invalid))
+        }
+        model.starred = ["00 15 06"]
+        precondition(model.homeConditions().isEmpty)
+        model.condQuery = "abc"
+        precondition(model.allConditions().isEmpty && model.conditionCount(CondFilter()) == 0)
+        model.condQuery = "0001"
+        precondition(model.allConditions().contains { $0.id == "0001" })
+        precondition(model.conditionCount(CondFilter()) == model.allConditions().count)
     }
     static func checkPoints() throws {
         guard let stake = customPoints("1.005") else { fatalError("Invalid decimal input") }
@@ -360,6 +396,7 @@ extension LiveFeed {
         try checkHistory()
         try checkPoints()
         checkConditions()
+        checkFavoriteScope()
         try Data([0]).write(to: folders[0].appendingPathComponent("stars"))
         precondition(profile.read("stars", fallback: [String]()) == ["07"])
         precondition(LocalProfile(name: "second", root: root).read("stars", fallback: [String]()).isEmpty)

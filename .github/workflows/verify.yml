@@ -65,3 +65,17 @@ jobs:
           test "$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")" = com.wuyou28.sim.lock
           test "$(plutil -extract NSSupportsLiveActivities raw "$app/Info.plist")" = true
           test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$widget/Info.plist")" = com.apple.widgetkit-extension
+      - name: Exercise message, favorite, simulation and navigation gestures
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          phones = [item for runtime, items in devices.items() if ".iOS-26-" in runtime for item in items if item["name"].startswith("iPhone")]
+          if not phones:
+              sys.exit("No available iOS 26 iPhone simulator")
+          print(phones[0]["udid"])
+          ')
+          xcodebuild -project Wuyou28Sim.xcodeproj -scheme Wuyou28Interactions -configuration Debug \
+            -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/interactions" \
+            -parallel-testing-enabled NO test

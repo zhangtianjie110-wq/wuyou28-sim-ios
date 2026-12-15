@@ -14,18 +14,26 @@ struct Condition: Identifiable {
 private let twoDigits = (0..<28).map { String(format: "%02d", $0) }
 
 enum ConditionCatalog {
-    static let pairs = (0..<784).map { [$0 / 28, $0 % 28] }
-    static let triples: [[Int]] = (0..<21952).map { number in
-        [number / 784, (number / 28) % 28, number % 28]
+    static func includes(_ numbers: [Int]) -> Bool {
+        if numbers.count == 1 { return (0...27).contains(numbers[0]) }
+        return ids[numbers] != nil
     }
-    static let all = pairs + triples
+
+    static let all = ids.keys.sorted { $0.lexicographicallyPrecedes($1) }
+    static let byFirst = Dictionary(grouping: all, by: { $0[0] })
+    static let searchable = all.map { numbers in
+        (numbers: numbers, id: ids[numbers] ?? "", digits: numbers.map { twoDigits[$0] }.joined())
+    }
     static let ids: [[Int]: String] = {
         guard let url = Bundle.main.url(forResource: "ConditionIDs", withExtension: "txt"),
               let content = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
         var ids: [[Int]: String] = [:]
+        var previous = 0
         for line in content.split(whereSeparator: \.isNewline) {
             let parts = line.split(separator: " ")
-            guard parts.count == 2, parts[0] == String(format: "%04d", ids.count + 1) else { return [:] }
+            guard parts.count == 2, let code = Int(parts[0]), code > previous,
+                  parts[0] == String(format: "%04d", code) else { return [:] }
+            previous = code
             let digits = Array(parts[1])
             guard digits.count == 4 || digits.count == 6 else { return [:] }
             let numbers = stride(from: 0, to: digits.count, by: 2).compactMap { Int(String(digits[$0...($0 + 1)])) }
@@ -33,8 +41,7 @@ enum ConditionCatalog {
                   ids[numbers] == nil else { return [:] }
             ids[numbers] = String(parts[0])
         }
-        guard ids.count == 6320 else { return [:] }
-        for numbers in all where ids[numbers] == nil { ids[numbers] = String(ids.count + 1) }
+        guard ids.count == 5870 else { return [:] }
         return ids
     }()
 }
@@ -42,12 +49,8 @@ enum ConditionCatalog {
 extension Model {
     /// kind：0 全部 1 二串 2 三串；first 为 nil 时包含所有首号
     private func condNumbers(kind: Int, first: Int?) -> [[Int]] {
-        let pool = kind == 1 ? ConditionCatalog.pairs : kind == 2 ? ConditionCatalog.triples : ConditionCatalog.all
-        guard let first else { return pool }
-        var result: [[Int]] = []
-        if kind != 2 { result += ConditionCatalog.pairs[(first * 28)..<((first + 1) * 28)] }
-        if kind != 1 { result += ConditionCatalog.triples[(first * 784)..<((first + 1) * 784)] }
-        return result
+        let pool = first.map { ConditionCatalog.byFirst[$0] ?? [] } ?? ConditionCatalog.all
+        return kind == 0 ? pool : pool.filter { $0.count == kind + 1 }
     }
 
     private func condition(_ nums: [Int]) -> Condition {
@@ -63,14 +66,17 @@ extension Model {
         if !inRange(c.multiple, f.curLo, f.curHi, 0) { return false }
         if f.lastLo != 0 || f.lastHi != nil,
            (c.mean == 0 || !inRange(Double(lastGap(c.nums)) / c.mean, f.lastLo, f.lastHi, 0)) { return false }
-        if !inRange(Double(oddsOf(c.nums)), f.oddLo, f.oddHi, 1000) { return false }
+        if f.oddLo != 1000 || f.oddHi != nil,
+           !inRange(Double(oddsOf(c.nums)), f.oddLo, f.oddHi, 1000) { return false }
         if let least = f.shareP, share(c.nums, within: f.shareK) < least { return false }
         return true
     }
 
     private func cached(_ key: String, _ build: () -> [Condition]) -> [Condition] {
         if let list = condCache[key] { return list }
-        if condCache.count >= 8 { condCache.removeAll(keepingCapacity: true) }
+        if condCache.count >= 8, let victim = condCache.keys.first(where: { !$0.hasPrefix("home-") }) {
+            condCache.removeValue(forKey: victim)
+        }
         let list = build()
         condCache[key] = list
         return list
@@ -80,7 +86,8 @@ extension Model {
     func homeConditions() -> [Condition] {
         // 全部条件里长按收藏的、分析页点星标的，都在这里
         if condHomeKind == 3 {
-            return starred.map(parseKey).filter { !$0.isEmpty }.map(condition).sorted { $0.multiple > $1.multiple }
+            return starred.map(parseKey).filter(ConditionCatalog.includes)
+                .map(condition).sorted { $0.multiple > $1.multiple }
         }
         return cached("home-\(draws.first?.issue ?? 0)-\(condHomeKind)") {
             Array(condNumbers(kind: condHomeKind, first: nil).map(condition).sorted { $0.multiple > $1.multiple }.prefix(16))
@@ -89,23 +96,29 @@ extension Model {
 
     /// 子页面的候选：没有搜索时只看选中的首号，有搜索时跨全部首号找
     private func searchPool() -> [[Int]] {
-        let pool = condNumbers(kind: condKind, first: condQuery.isEmpty ? condFirst : nil)
-        if condQuery.isEmpty { return pool }
+        if condQuery.isEmpty { return condNumbers(kind: condKind, first: condFirst) }
         let digits = condQuery.filter(\.isNumber)
         if digits.isEmpty { return [] }
-        return pool.filter { ConditionCatalog.ids[$0]?.contains(digits) == true || $0.map { twoDigits[$0] }.joined().contains(digits) }
+        return ConditionCatalog.searchable.compactMap { item in
+            guard condKind == 0 || item.numbers.count == condKind + 1 else { return nil }
+            return item.id.contains(digits) || item.digits.contains(digits) ? item.numbers : nil
+        }
     }
 
     func allConditions() -> [Condition] {
         let f = filter.map { "\($0.curLo),\($0.curHi ?? -1),\($0.lastLo),\($0.lastHi ?? -1),\($0.oddLo),\($0.oddHi ?? -1),\($0.shareK),\($0.shareP ?? -1)" } ?? ""
-        return cached("all-\(draws.first?.issue ?? 0)-\(condKind)-\(condFirst)-\(condQuery)-\(condDir)-\(f)") {
+        let key = "all-\(draws.first?.issue ?? 0)-\(condKind)-\(condFirst)-\(condQuery)-\(f)"
+        let ranked = cached(key) {
             let list = searchPool().map(condition).filter { matches($0, filter) }
-            return list.sorted { condDir < 0 ? $0.multiple > $1.multiple : $0.multiple < $1.multiple }
+            return list.sorted { $0.multiple > $1.multiple }
         }
+        return condDir < 0 ? ranked : cached("reverse-" + key) { Array(ranked.reversed()) }
     }
 
     func conditionCount(_ draft: CondFilter) -> Int {
-        searchPool().reduce(into: 0) { count, numbers in
+        let pool = searchPool()
+        guard draft.isOn else { return pool.count }
+        return pool.reduce(into: 0) { count, numbers in
             if matches(condition(numbers), draft) { count += 1 }
         }
     }
@@ -116,11 +129,14 @@ struct ConditionsView: View {
     let bottomSpace: CGFloat
 
     var body: some View {
-        Group {
+        ZStack {
+            home.allowsHitTesting(!model.condAll).accessibilityHidden(model.condAll)
             if model.condAll {
-                AllConditionsView().swipeBack { model.condAll = false }
-            } else {
-                home
+                AllConditionsView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Theme.bg)
+                    .swipeBack { withAnimation(.easeInOut(duration: 0.25)) { model.condAll = false } }
+                    .transition(.move(edge: .trailing)).zIndex(1)
             }
         }
         .padding(.bottom, bottomSpace)
@@ -257,6 +273,7 @@ struct AllConditionsView: View {
                 LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing).frame(width: 16)
             })
             .opacity(model.condQuery.isEmpty ? 1 : 0.35)
+            .allowsHitTesting(model.condQuery.isEmpty)
             .padding(.vertical, -8)
             .onAppear { proxy.scrollTo(model.condFirst, anchor: .center) }
         }
