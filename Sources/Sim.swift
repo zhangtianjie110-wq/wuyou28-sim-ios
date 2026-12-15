@@ -207,14 +207,17 @@ struct SimView: View {
 
     private func toggle(_ task: SimTask) {
         guard let i = model.tasks.firstIndex(where: { $0.id == task.id }) else { return }
-        if model.tasks[i].ended {
-            model.tasks[i].done = 0
-            model.tasks[i].profit = 0
-            model.tasks[i].running = true
-            model.show("重新开始，之前的盈亏留在日历里")
+        var list = model.tasks
+        let restart = list[i].ended
+        if restart {
+            list[i].done = 0
+            list[i].profit = 0
+            list[i].running = true
         } else {
-            model.tasks[i].running.toggle()
+            list[i].running.toggle()
         }
+        guard model.saveTasks(list) else { return }
+        if restart { model.show("重新开始，之前的盈亏留在日历里") }
     }
 
     private func remove(_ task: SimTask) {
@@ -227,7 +230,7 @@ struct SimView: View {
             return
         }
         asking = nil
-        model.tasks.removeAll { $0.id == task.id }
+        guard model.saveTasks(model.tasks.filter { $0.id != task.id }) else { return }
         model.selectedTask = model.tasks.first?.id ?? 0
         model.show("已删除，日历里的盈亏保留")
     }
@@ -308,9 +311,12 @@ struct SimPanel: View {
         let done = editing?.done ?? 0
         if !(s >= 0.5 && s <= 10000) { return model.show("模拟积分要在 0.5 到 10000 之间") }
         if !(r > done && r <= 1000) { return model.show("轮数要大于 \(done)，最多 1000") }
-        if let editing, let i = model.tasks.firstIndex(where: { $0.id == editing.id }) {
-            model.tasks[i].stake = s
-            model.tasks[i].total = r
+        if let editing {
+            var list = model.tasks
+            guard let index = list.firstIndex(where: { $0.id == editing.id }), r > list[index].done else { return }
+            list[index].stake = s
+            list[index].total = r
+            guard model.saveTasks(list) else { return }
             model.close()
             model.show("已保存，下一轮生效")
         } else {

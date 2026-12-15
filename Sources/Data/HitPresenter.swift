@@ -2,8 +2,12 @@ import Foundation
 import UserNotifications
 
 final class HitPresenter: NSObject, UNUserNotificationCenterDelegate {
+    private let hits = PresentedHits()
+
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
                                 withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
-        completionHandler([.banner, .list, .sound])
+        let request = notification.request
+        let id = request.content.userInfo["hitID"] as? String ?? request.identifier
+        completionHandler(hits.accept(id) ? [.banner, .list, .sound] : [])
     }
 }

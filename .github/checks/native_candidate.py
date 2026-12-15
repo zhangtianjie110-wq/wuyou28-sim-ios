@@ -12,7 +12,8 @@ def fixture(root):
     types = model[model.index('struct Draw:'):model.index('struct CondFilter:')]
     feed = read('Data/LiveFeed.swift')
     return '\n'.join(['import Foundation', types, read('Data/HistoryIndex.swift'),
-                      read('Data/LocalPassword.swift'), read('Data/LocalProfile.swift'), feed,
+                      read('Data/LocalPassword.swift'), read('Data/LocalProfile.swift'),
+                      read('Data/PresentedHits.swift'), feed,
                       Path(__file__).with_name('candidate_checks.swift').read_text(encoding='utf8')])
 
 

@@ -18,14 +18,20 @@ extension Model {
             resume: maintenanceEnd)
         let content = ActivityContent(state: state, staleDate: late ? nil : next)
         let existing = Activity<DrawActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
-        for extra in existing.dropFirst() { Task { await extra.end(nil, dismissalPolicy: .immediate) } }
-        if let activity = existing.first {
+        if let activity = existing.max(by: { $0.content.state.issue < $1.content.state.issue }) {
+            for extra in existing where extra.id != activity.id {
+                Task { await extra.end(nil, dismissalPolicy: .immediate) }
+            }
             PushRegistration.shared.observe(activity)
             let previous = activity.content.state
+            guard state.issue >= previous.issue else { return }
             if activity.activityState == .active, previous.phase == state.phase, previous.issue == state.issue,
                previous.digits == state.digits, previous.resume == state.resume,
                abs(previous.nextAt.timeIntervalSince(next)) < 2 { return }
-            Task { await activity.update(content) }
+            Task {
+                guard state.issue >= activity.content.state.issue else { return }
+                await activity.update(content)
+            }
         } else {
             let activity = (try? Activity.request(attributes: DrawActivityAttributes(), content: content, pushType: .token))
                 ?? (try? Activity.request(attributes: DrawActivityAttributes(), content: content))

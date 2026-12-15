@@ -142,8 +142,16 @@ final class Model: ObservableObject {
     @Published var filter: CondFilter? = load("filter", nil) { didSet { save("filter", filter) } }
     var condCache: [String: [Condition]] = [:]
 
-    @Published var tasks: [SimTask] = [] { didSet { profile?.save("tasks", tasks) } }
-    @Published var ledger: [String: Double] = [:] { didSet { profile?.save("ledger", ledger) } }
+    @Published private var simulation = LocalProfile.Simulation()
+    var tasks: [SimTask] { simulation.tasks }
+    var ledger: [String: Double] { simulation.ledger }
+
+    func saveTasks(_ list: [SimTask], ledger: [String: Double]? = nil) -> Bool {
+        let next = LocalProfile.Simulation(tasks: list, ledger: ledger ?? simulation.ledger)
+        if let profile, !profile.saveSimulation(next) { return false }
+        simulation = next
+        return true
+    }
     @Published var selectedTask = 0
     @Published var newNumbers = [7, 14, 21]
 
@@ -223,16 +231,20 @@ final class Model: ObservableObject {
         }
         let savedStarts = savedFavorites?.starts ?? [:]
         favoriteStarts = savedStarts.filter { seenStars.contains($0.key) && $0.value >= 0 }
+        var restored = local.restoreSimulation(legacy: LocalProfile.Simulation(
+            tasks: migrate ? load("tasks", [SimTask]()) : [],
+            ledger: migrate ? load("ledger", [String: Double]()) : [:]))
         var seenTasks = Set<Int>()
-        tasks = local.read("tasks", fallback: migrate ? load("tasks", [SimTask]()) : []).filter { task in
+        restored.tasks = restored.tasks.filter { task in
             task.id > 0 && (1...3).contains(task.nums.count) &&
             task.nums.allSatisfy { (0...27).contains($0) } && (1...1000).contains(task.total) &&
             (0...task.total).contains(task.done) && (0.5...10000).contains(task.stake) &&
             task.profit.isFinite && seenTasks.insert(task.id).inserted
         }
-        ledger = local.read("ledger", fallback: migrate ? load("ledger", [String: Double]()) : [:]).filter {
+        restored.ledger = restored.ledger.filter {
             $0.value.isFinite && $0.key.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#, options: .regularExpression) != nil
         }
+        simulation = restored
         let inbox = local.restoreInbox()
         checkedIssue = inbox?.issue ?? max(legacy.issue, migrate ? store.integer(forKey: "simCheckedIssueV1") : 0)
         var seenMessages = Set<UUID>()
@@ -240,7 +252,7 @@ final class Model: ObservableObject {
         selectedTask = tasks.first?.id ?? 0
         profile = local
         if !local.migrated, local.save("stars", starred, onlyIfMissing: true),
-           local.save("tasks", tasks, onlyIfMissing: true), local.save("ledger", ledger, onlyIfMissing: true),
+           local.saveSimulation(simulation),
            local.writeInbox(messages, issue: checkedIssue, onlyIfMissing: true) {
             local.save("migrated", true)
         }
@@ -578,6 +590,7 @@ final class Model: ObservableObject {
         var list = tasks
         var change = 0.0
         var played = false
+        var hits: [[Int]] = []
         for i in list.indices where list[i].running && !list[i].ended {
             let t = list[i]
             let hit = t.nums.allSatisfy { Int.random(in: 0..<1000) < ways($0) }   // 每一关各开一次
@@ -587,11 +600,16 @@ final class Model: ObservableObject {
             if list[i].ended { list[i].running = false }
             change += delta
             played = true
-            if hit { show("\(joinCode(t.nums)) 全部中了"); UINotificationFeedbackGenerator().notificationOccurred(.success) }
+            if hit { hits.append(t.nums) }
         }
         guard played else { return }
-        tasks = list
-        ledger[Model.dayKey(Date()), default: 0] += change
+        var totals = ledger
+        totals[Model.dayKey(Date()), default: 0] += change
+        guard saveTasks(list, ledger: totals) else { return }
+        for numbers in hits {
+            show("\(joinCode(numbers)) 全部中了")
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        }
     }
 
     /// 同一组号码只有一个任务，再次开始就用新设置重新跑
@@ -599,15 +617,18 @@ final class Model: ObservableObject {
         let nums = newNumbers
         guard (1...3).contains(nums.count), nums.allSatisfy({ (0...27).contains($0) }),
               (1...1000).contains(rounds), (0.5...10000).contains(stake), stake.isFinite else { return }
+        var list = tasks
         if let i = tasks.firstIndex(where: { $0.nums == nums }) {
-            tasks[i] = SimTask(id: tasks[i].id, nums: nums, total: rounds, stake: stake)
+            list[i] = SimTask(id: tasks[i].id, nums: nums, total: rounds, stake: stake)
+            guard saveTasks(list) else { return }
             selectedTask = tasks[i].id
             show("\(joinCode(nums)) 重新开始")
         } else {
             let used = Set(tasks.map(\.id))
             var id = 1
             while used.contains(id) { id += 1 }
-            tasks.append(SimTask(id: id, nums: nums, total: rounds, stake: stake))
+            list.append(SimTask(id: id, nums: nums, total: rounds, stake: stake))
+            guard saveTasks(list) else { return }
             selectedTask = id
             show("\(joinCode(nums)) 开始模拟")
         }
@@ -707,7 +728,7 @@ final class Model: ObservableObject {
                                        "simnew": .simNew, "simedit": .simEdit, "calendar": .calendar]
         if let s = sheets[name] { sheet = s }
         starred = name == "sim" || name == "condempty" ? [] : ["03 15", "04 07", "07 07 07"]
-        tasks = ["simtask", "simedit"].contains(name) ? [SimTask(id: 1, nums: [7, 14, 21], done: 12, total: 50, stake: 0.5, profit: -6)] : []
+        simulation.tasks = ["simtask", "simedit"].contains(name) ? [SimTask(id: 1, nums: [7, 14, 21], done: 12, total: 50, stake: 0.5, profit: -6)] : []
         selectedTask = 1
         return true
     }
