@@ -127,13 +127,52 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(save.exists)
     }
 
-    @MainActor func testConditionsEdgeBack() {
-        let app = launch("condall")
-        let heading = app.staticTexts["全部条件"]
-        XCTAssertTrue(heading.waitForExistence(timeout: 5))
-        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.025, dy: 0.55))
-        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.55)))
-        XCTAssertTrue(heading.waitForNonExistence(timeout: 3))
-        XCTAssertTrue(app.staticTexts["条件"].firstMatch.waitForExistence(timeout: 3))
+    @MainActor func testSinglePageConditions() {
+        let app = launch("cond")
+        let first = app.descendants(matching: .any)["first-0"].firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 8))
+        app.buttons["二串"].tap()
+        first.tap()
+        XCTAssertTrue(first.isSelected)
+        first.tap()
+        XCTAssertFalse(first.isSelected)
+        app.buttons["三串"].tap()
+        app.buttons["全部"].tap()
+        let search = app.textFields.firstMatch
+        search.tap()
+        search.typeText("0315")
+        XCTAssertTrue(app.staticTexts["0315"].firstMatch.waitForExistence(timeout: 4))
+        XCTAssertFalse(app.staticTexts["全部条件"].exists)
+    }
+
+    @MainActor func testEmptyFavoritesAndReturnToList() {
+        let app = launch("condempty")
+        let empty = app.staticTexts["还没有收藏组合"]
+        XCTAssertTrue(empty.waitForExistence(timeout: 5))
+        app.buttons["全部"].tap()
+        XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(empty.exists)
+    }
+
+    @MainActor func testCounterPanels() {
+        for (scene, option) in [("period", "50"), ("count", "0")] {
+            let app = launch(scene)
+            let tile = app.buttons["counter-" + option]
+            XCTAssertTrue(tile.waitForExistence(timeout: 5))
+            tile.tap()
+            XCTAssertTrue(tile.isSelected)
+            app.buttons["完成"].tap()
+            XCTAssertTrue(tile.waitForNonExistence(timeout: 3))
+            app.terminate()
+        }
+    }
+
+    @MainActor func testDismissKeypadByGrip() {
+        let app = launch("keypad")
+        let grip = app.descendants(matching: .any)["panel-grip"].firstMatch
+        XCTAssertTrue(grip.waitForExistence(timeout: 5))
+        let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 150)))
+        XCTAssertTrue(app.staticTexts["选择号码"].waitForNonExistence(timeout: 3))
     }
 }

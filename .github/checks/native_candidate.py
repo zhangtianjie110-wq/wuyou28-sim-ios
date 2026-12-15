@@ -21,8 +21,9 @@ def fixture(root):
                       read('Data/LocalPassword.swift'), read('Data/LocalProfile.swift'),
                       read('Data/PresentedHits.swift'), feed, logic,
                       'final class Model {', cache, stats, dates,
-                      'var condCache = [String: [Condition]](), draws = [Draw](), starred = [String]()',
-                      'var condKind = 1, condFirst = 0, condDir = -1, condHomeKind = 0',
+                      'var condCache = [String: [Condition]](), draws = [Draw]()',
+                      'var starred = [String]() { didSet { favoriteRevision += 1 } }',
+                      'var favoriteRevision = 0, condKind = 0, condFirst: Int?, condDir = -1',
                       'var condQuery = "", filter: CondFilter?',
                       'func append(_ values: Data) { history.append(values) }', '}',
                       Path(__file__).with_name('candidate_checks.swift').read_text(encoding='utf8')])

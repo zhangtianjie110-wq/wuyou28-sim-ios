@@ -185,7 +185,15 @@ extension LiveFeed {
         precondition(Model.dayKey(midnight, timeZone: TimeZone(secondsFromGMT: -3600)!) == "2025-12-31")
         let model = Model()
         precondition(ConditionCatalog.ids.count == 5870 && ConditionCatalog.ids[[0, 9]] == "0001")
+        precondition(model.allConditions().count == 5870)
+        model.condKind = 2
+        precondition(model.allConditions().count == 5195)
+        model.condKind = 1
+        model.condFirst = 0
         precondition(model.allConditions().map { $0.nums } == (9...17).map { [0, $0] })
+        model.condFirst = nil
+        precondition(model.allConditions().count == 675)
+        model.condFirst = 0
         model.condKind = 0
         model.condQuery = "0315"
         precondition(Set(model.allConditions().map(\.id)) == Set(["0064", "0315", "0397", "2562"]))
@@ -219,15 +227,26 @@ extension LiveFeed {
         let model = Model()
         let saved = ["00", "27", "00 09", "10 15 06", "00 15 06"]
         model.starred = saved
-        model.condHomeKind = 3
-        let visible = model.homeConditions().map { joinKey($0.nums) }
+        model.condKind = 3
+        let visible = model.allConditions().map { joinKey($0.nums) }
         precondition(visible.sorted() == saved.dropLast().sorted())
         precondition(model.starred == saved)
         for invalid in [[], [-1], [28], [0, 15, 6], [0, 9, 0, 9]] as [[Int]] {
             precondition(!ConditionCatalog.includes(invalid))
         }
+        model.condFirst = 27
+        precondition(model.allConditions().map(\.nums) == [[27]])
+        model.condQuery = "0001"
+        precondition(model.allConditions().map(\.nums) == [[0, 9]])
+        model.condQuery = "101506"
+        precondition(model.allConditions().map(\.nums) == [[10, 15, 6]])
+        model.condFirst = nil
+        model.condQuery = ""
+        let previousKey = model.condListKey
         model.starred = ["00 15 06"]
-        precondition(model.homeConditions().isEmpty)
+        precondition(previousKey != model.condListKey && !model.hasCatalogFavorites)
+        precondition(model.allConditions().isEmpty)
+        model.condKind = 0
         model.condQuery = "abc"
         precondition(model.allConditions().isEmpty && model.conditionCount(CondFilter()) == 0)
         model.condQuery = "0001"

@@ -244,13 +244,3 @@ extension View {
     func swipeBack(_ action: @escaping () -> Void) -> some View { modifier(SwipeBack(action: action)) }
 }
 
-/// 记下按钮位置，让弹窗从这里长出来
-struct PopSource: ViewModifier {
-    let model: Model
-    func body(content: Content) -> some View {
-        content.onGeometryChange(for: CGPoint.self, of: {
-            let f = $0.frame(in: .global)
-            return CGPoint(x: f.midX, y: f.midY)
-        }, action: { model.popFrom = $0 })
-    }
-}

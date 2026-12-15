@@ -2,53 +2,33 @@ import SwiftUI
 
 struct SheetLayer: View {
     @EnvironmentObject private var model: Model
-    @State private var middle = CGPoint(x: 195, y: 420)    // 屏幕中心
-
-    /// 从按钮位置放大弹出，关闭时缩回去
-    private var pop: AnyTransition {
-        let from = model.popFrom ?? middle
-        return .scale(scale: 0.15)
-            .combined(with: .offset(x: from.x - middle.x, y: from.y - middle.y))
-            .combined(with: .opacity)
-    }
-
     var body: some View {
         ZStack {
             Color.clear.allowsHitTesting(false)
             if let sheet = model.sheet {
                 Color.black.opacity(0.22).ignoresSafeArea().onTapGesture { model.close() }
                     .transition(.opacity).zIndex(1)
-                switch sheet {
-                case .period:
-                    CounterPanel(title: "显示期数", unit: "期", options: [10, 20, 50, 100], slots: 5, value: $model.period, done: model.close)
-                        .padding(.horizontal, 36).transition(pop).zIndex(2)
-                case .count:
-                    CounterPanel(title: "显示次数", unit: "次", options: [100, 200, 500, 1000, 0], slots: 5, value: $model.count, done: model.close)
-                        .padding(.horizontal, 36).transition(pop).zIndex(2)
-                default:
-                    VStack {
-                        Spacer(minLength: 40)
-                        bottom(sheet).padding(.horizontal, 8).padding(.bottom, 8)
-                    }
-                    .ignoresSafeArea(.container, edges: .bottom)
-                    .transition(.move(edge: .bottom)).zIndex(2)
+                VStack {
+                    Spacer(minLength: 40)
+                    bottom(sheet).padding(.horizontal, 8).padding(.bottom, 8)
                 }
+                .ignoresSafeArea(.container, edges: .bottom)
+                .transition(.move(edge: .bottom)).zIndex(2)
             }
         }
-        .onGeometryChange(for: CGPoint.self, of: {
-            let f = $0.frame(in: .global)
-            return CGPoint(x: f.midX, y: f.midY)
-        }, action: { middle = $0 })
     }
 
     @ViewBuilder private func bottom(_ sheet: Sheet) -> some View {
         switch sheet {
+        case .period:
+            CounterPanel(title: "显示期数", unit: "期", options: [10, 20, 50, 100], value: $model.period, done: model.close)
+        case .count:
+            CounterPanel(title: "显示次数", unit: "次", options: [100, 200, 500, 1000, 0], value: $model.count, done: model.close)
         case .keypad: Keypad(draft: model.picked, current: min(model.slot, model.segment - 1), close: model.close)
         case .filter: FilterPanel(draft: model.filter ?? CondFilter())      // 打开时恢复上次确认的设置
         case .simNew: SimPanel(editing: nil)
         case .simEdit: SimPanel(editing: model.task)
         case .calendar: CalendarPanel()
-        default: EmptyView()
         }
     }
 }
@@ -58,19 +38,19 @@ struct BottomPanel<Content: View>: View {
     @EnvironmentObject private var model: Model
     var title: String?
     @ViewBuilder var content: () -> Content
-    @GestureState(resetTransaction: Transaction(animation: .easeOut(duration: 0.2))) private var pull: CGFloat = 0
+    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.25))) private var pull: CGFloat = 0
     var body: some View {
         VStack(spacing: 14) {
             // 按住小横条往下拖可以关闭（不保存改动）
             Capsule().fill(Theme.muted.opacity(0.4)).frame(width: 36, height: 5)
                 .frame(maxWidth: .infinity).padding(.vertical, 6).contentShape(Rectangle()).padding(.vertical, -6)
                 .gesture(DragGesture(coordinateSpace: .global)
-                    .updating($pull) { value, distance, _ in
-                        distance = max(0, value.translation.height)
-                    }
+                    .updating($pull) { value, offset, _ in offset = max(0, value.translation.height) }
                     .onEnded { v in
                         if v.translation.height > 90 { model.close() }
                     })
+                .accessibilityElement(children: .ignore)
+                .accessibilityIdentifier("panel-grip")
             if let title {
                 HStack {
                     Text(title).font(.system(size: 19, weight: .bold))
@@ -88,42 +68,48 @@ struct BottomPanel<Content: View>: View {
     }
 }
 
+/// 显示期数 / 显示次数：底部弹出的大格子
 struct CounterPanel: View {
     let title: String
     let unit: String
-    let options: [Int]                  // 0 = 全部
-    let slots: CGFloat
+    let options: [Int]                  // 0 = 全部（单独占一行）
     @Binding var value: Int
     let done: () -> Void
     var body: some View {
-        VStack(spacing: 14) {
-            Text(title).font(.system(size: 12)).foregroundStyle(Theme.muted)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(value == 0 ? "全部" : "\(value)").font(.system(size: 66, weight: .heavy)).monospacedDigit().contentTransition(.numericText())
-                if value != 0 { Text(unit).font(.system(size: 17, weight: .bold)) }
-            }.foregroundStyle(Theme.blue)
-            GeometryReader { geo in
-                let width = (geo.size.width - 6 * (slots - 1)) / slots
-                HStack(spacing: 6) {
-                    ForEach(options, id: \.self) { n in
-                        Button {
-                            withAnimation { value = n }
-                            UISelectionFeedbackGenerator().selectionChanged()
-                        } label: {
-                            Text(n == 0 ? "全部" : "\(n)").font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(value == n ? Color.white : Theme.ink)
-                                .frame(width: width, height: 44)
-                                .background { if value == n { Capsule().fill(Theme.blueFill) } else { Capsule().fill(Theme.white.opacity(0.7)) } }
-                        }.buttonStyle(PressStyle())
+        BottomPanel {
+            Text(title).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.muted)
+            VStack(spacing: 12) {
+                let numbers = options.filter { $0 != 0 }
+                ForEach(Array(stride(from: 0, to: numbers.count, by: 2)), id: \.self) { i in
+                    HStack(spacing: 12) {
+                        ForEach(numbers[i..<min(i + 2, numbers.count)], id: \.self) { tile($0, height: 92) }
                     }
                 }
-                .frame(maxWidth: .infinity)
+                if options.contains(0) { tile(0, height: 64) }
             }
-            .frame(height: 44)
-            BigButton(title: "完成", height: 48, action: done).padding(.top, 6)
+            BigButton(title: "完成", height: 50, action: done).padding(.top, 4)
         }
-        .padding(16).padding(.top, 8)
-        .glassEffect(.regular.tint(Theme.bg.opacity(0.55)), in: RoundedRectangle(cornerRadius: 56, style: .continuous))
+    }
+
+    private func tile(_ n: Int, height: CGFloat) -> some View {
+        let on = value == n
+        let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
+        return Button {
+            withAnimation(.spring(duration: 0.25)) { value = n }
+            UISelectionFeedbackGenerator().selectionChanged()
+        } label: {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(n == 0 ? "全部" : "\(n)").font(.system(size: n == 0 ? 24 : 38, weight: .bold)).monospacedDigit()
+                if n != 0 { Text(unit).font(.system(size: 14)).opacity(0.75) }
+            }
+            .foregroundStyle(on ? Color.white : Theme.ink)
+            .frame(maxWidth: .infinity).frame(height: height)
+            .background { if on { shape.fill(Theme.blueFill) } else { shape.fill(Theme.white) } }
+            .shadow(color: on ? Color(0x0a5fe0, 0x0a5fe0, alpha: 0.3) : .black.opacity(0.08), radius: on ? 10 : 6, y: on ? 10 : 4)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityAddTraits(on ? .isSelected : [])
+        .accessibilityIdentifier("counter-\(n)")
     }
 }
 
@@ -133,8 +119,7 @@ struct Keypad: View {
     @State var current: Int
     let close: () -> Void
     var body: some View {
-        VStack(spacing: 14) {
-            Capsule().fill(Theme.muted.opacity(0.4)).frame(width: 36, height: 5)
+        BottomPanel {
             HStack {
                 Text("选择号码").font(.system(size: 19, weight: .bold))
                 Spacer()
@@ -174,7 +159,5 @@ struct Keypad: View {
                 close()
             }
         }
-        .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
-        .glassEffect(.regular.tint(Theme.bg.opacity(0.75)), in: RoundedRectangle(cornerRadius: 40, style: .continuous))
     }
 }

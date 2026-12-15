@@ -57,7 +57,7 @@ struct AnalysisView: View {
                 Spacer()
                 Button { model.open(.count) } label: {
                     PillLabel(text: model.count == 0 ? "全部" : "最近 \(model.count) 次")
-                }.buttonStyle(PressStyle()).modifier(PopSource(model: model))
+                }.buttonStyle(PressStyle())
             }
             GapChart(stats: s, shown: model.count == 0 ? s.gaps.count : model.count)
                 .id("\(model.key)-\(model.count)")

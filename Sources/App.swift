@@ -59,7 +59,6 @@ struct RootView: View {
     private var tabs: some View {
         TabView(selection: Binding(get: { model.tab }, set: {
             if $0 != model.tab { UISelectionFeedbackGenerator().selectionChanged() }
-            if $0 == .cond && model.tab == .cond { model.condAll = false }   // 再点一次回到条件首页
             model.tab = $0; model.sheet = nil
         })) {
             ForEach(Tab.allCases, id: \.self) { tab in

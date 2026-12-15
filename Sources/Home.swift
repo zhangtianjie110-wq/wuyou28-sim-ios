@@ -192,7 +192,7 @@ struct HomeView: View {
                 Spacer()
                 Button { model.open(.period) } label: {
                     PillLabel(text: "最近 \(model.period) 期")
-                }.buttonStyle(PressStyle()).modifier(PopSource(model: model))
+                }.buttonStyle(PressStyle())
             }.frame(height: 48)
             row(issue: { Text("期号") }, numbers: { Text("号码") }, sum: { Text("和值") }, form: { Text("形态") })
                 .font(.system(size: 11)).foregroundStyle(Theme.muted).frame(height: 32)

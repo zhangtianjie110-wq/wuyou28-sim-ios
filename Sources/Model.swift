@@ -150,20 +150,19 @@ final class Model: ObservableObject {
     @Published var period: Int = load("period", 20) { didSet { save("period", period) } }
     @Published var count: Int = load("count", 100) { didSet { save("count", count) } }   // 0 = 全部
 
-    var popFrom: CGPoint?                   // 次数/期数弹窗从哪个按钮弹出来
     @Published var segment = 3
     @Published var numbers = [7, 7, 7]
     @Published var slot = 2
     private var profile: LocalProfile?
     private var favoriteStarts: [String: Int] = [:]
-    @Published var starred: [String] = []
+    @Published var starred: [String] = [] {
+        didSet { favoriteRevision += 1 }
+    }
+    private(set) var favoriteRevision = 0
 
     @Published var missSel: Int?            // nil = 倍数最高的那个
-    @Published var condHomeKind = 0         // 0 全部 1 二串 2 三串 3 收藏
-    @Published var condHomeSel: String?
-    @Published var condAll = false          // 子页面「全部条件」
     @Published var condKind = 0
-    @Published var condFirst = 3
+    @Published var condFirst: Int?
     @Published var condQuery = ""
     @Published var condDir: Int = load("condDir", -1) { didSet { save("condDir", condDir) } }   // -1 从高到低
     @Published var filter: CondFilter? = load("filter", nil) { didSet { save("filter", filter) } }
@@ -759,11 +758,9 @@ final class Model: ObservableObject {
                                    "ana": .analysis, "count": .analysis, "keypad": .analysis, "sim": .sim,
                                    "simtask": .sim, "simnew": .sim, "simedit": .sim, "calendar": .sim]
         if let t = tabs[name] { tab = t }
-        if name == "cond3" { tab = .cond; condHomeKind = 2 }
-        if name == "condfav" || name == "condempty" { tab = .cond; condHomeKind = 3 }
-        if name == "condall" { tab = .cond; condAll = true }
-        if name == "condsearch" { tab = .cond; condAll = true; condQuery = "0315" }
-        if name == "filter" { condAll = true }
+        if name == "cond3" { tab = .cond; condKind = 2 }
+        if name == "condfav" || name == "condempty" { tab = .cond; condKind = 3 }
+        if name == "condsearch" { tab = .cond; condQuery = "0315" }
         count = 100; period = 20; filter = nil; condDir = -1
         offline = name == "offline"
         loading = name == "loading"
