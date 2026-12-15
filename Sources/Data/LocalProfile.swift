@@ -12,6 +12,15 @@ final class LocalProfile {
         let messages: [Message]
     }
 
+    private struct Manifest: Codable {
+        let issue: Int
+        let pages: [UUID]
+    }
+
+    private var committed: Manifest?
+    private var savedMessages: [Message] = []
+    private var inboxUnavailable = false
+
     private let directory: URL
     private let files = FileManager.default
 
@@ -65,11 +74,93 @@ final class LocalProfile {
 
     @discardableResult
     func writeInbox(_ messages: [Message], issue: Int, onlyIfMissing: Bool = false) -> Bool {
-        save("inbox", Inbox(issue: issue, messages: messages), onlyIfMissing: onlyIfMissing)
+        commitInbox(messages, issue: issue, onlyIfMissing: onlyIfMissing, reusePages: false)
+    }
+
+    func advanceInbox(to issue: Int) -> Bool {
+        guard let committed, issue >= committed.issue else { return false }
+        return commitInbox(savedMessages, issue: issue, onlyIfMissing: false, reusePages: true)
+    }
+
+    private func commitInbox(_ messages: [Message], issue: Int, onlyIfMissing: Bool, reusePages: Bool) -> Bool {
+        guard !inboxUnavailable, issue >= 0 else { return false }
+        if onlyIfMissing && committed != nil { return true }
+        let current = directory.appendingPathComponent("inbox-v3")
+        let backup = current.appendingPathExtension("bak")
+        let previousBackup = payload(backup).flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
+        var pages: [UUID] = reusePages ? (committed?.pages ?? []) : []
+        var created: [URL] = []
+        do {
+            try files.createDirectory(at: directory, withIntermediateDirectories: true)
+            let options: Data.WritingOptions = [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
+            for offset in stride(from: 0, to: reusePages ? 0 : messages.count, by: 256) {
+                let end = messages.count - offset
+                let page = messages[max(0, end - 256)..<end]
+                let oldEnd = savedMessages.count - offset
+                if let committed, oldEnd > 0, pages.count < committed.pages.count,
+                   page.elementsEqual(savedMessages[max(0, oldEnd - 256)..<oldEnd]) {
+                    pages.append(committed.pages[pages.count])
+                    continue
+                }
+                let id = UUID()
+                let url = pageURL(id)
+                let bytes = try JSONEncoder().encode(page)
+                try (Data(SHA256.hash(data: bytes)) + bytes).write(to: url, options: options)
+                created.append(url)
+                pages.append(id)
+            }
+            let next = Manifest(issue: issue, pages: pages)
+            func write(_ manifest: Manifest, to url: URL) throws {
+                let bytes = try JSONEncoder().encode(manifest)
+                try (Data(SHA256.hash(data: bytes)) + bytes).write(to: url, options: options)
+            }
+            if let committed { try write(committed, to: backup) }
+            try write(next, to: current)
+            let live = Set(pages + (committed?.pages ?? []))
+            savedMessages = messages
+            committed = next
+            for id in previousBackup?.pages ?? [] where !live.contains(id) {
+                try? files.removeItem(at: pageURL(id))
+            }
+            return true
+        } catch {
+            for url in created { try? files.removeItem(at: url) }
+            NSLog("Inbox commit failed (%ld)", (error as NSError).code)
+            return false
+        }
+    }
+
+    private func pageURL(_ id: UUID) -> URL {
+        directory.appendingPathComponent("messages-" + id.uuidString)
     }
 
     func restoreInbox() -> Inbox? {
-        guard let inbox = read("inbox", fallback: Inbox?.none) else { return nil }
+        let current = directory.appendingPathComponent("inbox-v3")
+        let candidates = [current, current.appendingPathExtension("bak")]
+        for candidate in candidates {
+            guard let bytes = payload(candidate),
+                  let manifest = try? JSONDecoder().decode(Manifest.self, from: bytes), manifest.issue >= 0 else { continue }
+            var messages: [Message] = []
+            var valid = true
+            for id in manifest.pages.reversed() {
+                guard let bytes = payload(pageURL(id)),
+                      let page = try? JSONDecoder().decode([Message].self, from: bytes),
+                      (1...256).contains(page.count) else { valid = false; break }
+                messages.append(contentsOf: page)
+            }
+            guard valid else { continue }
+            committed = manifest
+            savedMessages = messages
+            inboxUnavailable = false
+            return Inbox(issue: manifest.issue, messages: messages)
+        }
+        inboxUnavailable = candidates.contains { files.fileExists(atPath: $0.path) }
+        guard let inbox = read("inbox", fallback: Inbox?.none) else {
+            if ["inbox", "inbox.bak"].contains(where: { files.fileExists(atPath: directory.appendingPathComponent($0).path) }) {
+                inboxUnavailable = true
+            }
+            return nil
+        }
         return Inbox(issue: max(inbox.issue, read("cursor", fallback: 0)), messages: inbox.messages)
     }
 }

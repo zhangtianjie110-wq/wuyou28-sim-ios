@@ -473,12 +473,9 @@ final class Model: ObservableObject {
             }
         }
         checkedIssue = latest
-        if additions.isEmpty && !inboxNeedsRetry {
-            if profile?.save("cursor", latest) == false { inboxNeedsRetry = true }
-        } else {
-            messages.insert(contentsOf: additions, at: 0)
-            flushMessages()
-        }
+        if additions.isEmpty, pendingWrite == nil, !inboxNeedsRetry, profile?.advanceInbox(to: latest) == true { return }
+        if !additions.isEmpty { messages.insert(contentsOf: additions, at: 0) }
+        flushMessages()
     }
 
     func show(_ message: String) {
