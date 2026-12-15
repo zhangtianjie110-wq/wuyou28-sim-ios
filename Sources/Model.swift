@@ -359,10 +359,10 @@ final class Model: ObservableObject {
         }
         clock = Task { [weak self] in
             while !Task.isCancelled {
-                guard let self else { return }
-                if loggedIn && UIApplication.shared.applicationState == .active {
-                    updateTime()
-                    pollIfNeeded()
+                guard self != nil else { return }
+                if self?.loggedIn == true && UIApplication.shared.applicationState == .active {
+                    self?.updateTime()
+                    self?.pollIfNeeded()
                 }
                 try? await Task.sleep(for: .seconds(1))
             }
@@ -370,7 +370,8 @@ final class Model: ObservableObject {
         simClock = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(4))
-                guard !Task.isCancelled, let self, self.loggedIn, UIApplication.shared.applicationState == .active else { continue }
+                guard !Task.isCancelled, let self else { return }
+                guard self.loggedIn, UIApplication.shared.applicationState == .active else { continue }
                 self.runSimulation()
             }
         }
@@ -624,6 +625,7 @@ final class Model: ObservableObject {
 
     /// 同一组号码只有一个任务，再次开始就用新设置重新跑
     func startTask(stake: Decimal, rounds: Int) {
+        guard sheet == .simNew else { return }
         let nums = newNumbers
         guard (1...3).contains(nums.count), nums.allSatisfy({ (0...27).contains($0) }),
               (1...1000).contains(rounds), stake >= 0.5, stake <= 10000, stake.isFinite else { return }
@@ -649,13 +651,17 @@ final class Model: ObservableObject {
 
     private func deliver(_ request: UNNotificationRequest, issue: Int, favorite: String) {
         Task { [weak self, weak owner = profile] in
+            let center = UNUserNotificationCenter.current()
             for attempt in 0...1 {
-                guard let self, let owner, self.profile === owner, self.remindHit,
-                      self.starred.contains(favorite), self.draws.first?.issue == issue else { return }
+                let status = await center.notificationSettings().authorizationStatus
+                guard status == .authorized || status == .provisional || status == .ephemeral,
+                      !Task.isCancelled, let self, let owner, self.profile === owner, self.remindHit,
+                      self.starred.contains(favorite), issue > (self.favoriteStarts[favorite] ?? 0),
+                      self.draws.first?.issue == issue else { return }
                 let hour = Calendar.current.component(.hour, from: Date())
                 if self.remindQuiet && (hour >= 23 || hour < 8) { return }
                 do {
-                    try await UNUserNotificationCenter.current().add(request)
+                    try await center.add(request)
                     return
                 } catch {
                     NSLog("Local notification failed (%ld)", (error as NSError).code)

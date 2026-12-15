@@ -51,6 +51,20 @@ extension LiveFeed {
         precondition(rebuilt.index.sums == [7, 7, 7])
         let reopened = await LiveFeed(origin: origin, directory: directory).cached()
         precondition(reopened?.index.sums == rebuilt.index.sums)
+        let base = directory.appending(path: "sim-history-v1.json")
+        var damaged = try Data(contentsOf: base)
+        damaged[damaged.count - 1] ^= 1
+        try damaged.write(to: base)
+        let recovery = LiveFeed(origin: origin, directory: directory) { request in
+            precondition(request.url?.query == "after=0")
+            let recent = (1...4).reversed().map { Draw(issue: $0, minutes: 2, digits: [0, 0, 7]) }
+            return try JSONEncoder().encode(Snapshot(after: 0, last: 4, sums: Data(repeating: 7, count: 4), recent: recent, seconds: 30))
+        }
+        let rejected = await recovery.cached()
+        precondition(rejected == nil)
+        let recovered = try await recovery.refresh(verifyRecent: false)
+        let verified = await LiveFeed(origin: origin, directory: directory).cached()
+        precondition(recovered.index.sums == [7, 7, 7, 7] && verified?.index.sums == recovered.index.sums)
     }
     func checkBatch(_ file: URL) throws {
         let values = Data(repeating: 7, count: 8195)
@@ -201,7 +215,12 @@ extension LiveFeed {
         }
         let current = reopen()
         precondition(current.tasks.first?.done == 2 && current.ledger[day] == -1)
-        precondition(LocalProfile(name: "other", root: root).restoreSimulation(legacy: .init()).tasks.isEmpty)
+        let other = LocalProfile(name: "other", root: root)
+        let empty = other.restoreSimulation(legacy: .init())
+        precondition(empty.tasks.isEmpty && empty.ledger.isEmpty && other.restoreInbox() == nil)
+        precondition(other.saveSimulation(.init(ledger: [day: 123.45])))
+        let isolated = LocalProfile(name: "other", root: root).restoreSimulation(legacy: .init())
+        precondition(isolated.ledger[day] == 123.45 && reopen().ledger[day] == -1)
         let primary = directory.appendingPathComponent("simulationV1")
         try Data([0]).write(to: primary)
         let previous = reopen()
@@ -298,6 +317,10 @@ extension LiveFeed {
         precondition(hits.accept("system") && hits.accept("system"))
         let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         let sample = UUID().uuidString
+        guard let fresh = LocalPassword.record(sample) else { fatalError("new local account") }
+        precondition(LocalPassword.record(sample, existing: fresh) == fresh)
+        precondition(LocalPassword.record(sample + "x", existing: fresh) == nil)
+        precondition(LocalPassword.record(sample, existing: "v2:invalid") == nil)
         let legacy = SHA256.hash(data: Data(sample.utf8)).map { String(format: "%02x", $0) }.joined()
         guard let upgraded = LocalPassword.record(sample, existing: legacy) else { fatalError() }
         precondition(upgraded.hasPrefix("v2:") && LocalPassword.record(sample, existing: upgraded) == upgraded)

@@ -15,7 +15,7 @@ extension Model {
             phase: maintenance > 0 ? .maintenance : late ? .late : .normal,
             issue: last.issue, digits: last.digits,
             openedAt: next.addingTimeInterval(-Double(Model.interval)), nextAt: next,
-            resume: maintenanceEnd)
+            resume: maintenance > 0 ? maintenanceEnd : "")
         let content = ActivityContent(state: state, staleDate: late ? nil : next)
         let existing = Activity<DrawActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }
         if let activity = existing.max(by: { $0.content.state.issue < $1.content.state.issue }) {
