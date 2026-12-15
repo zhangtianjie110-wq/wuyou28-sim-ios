@@ -10,7 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: 5845c6e993d37e90ef0e3a140fb8bfb18627129c
+          ref: a7664a7219f47c1ddd63333e83e71ccd9805caf2
           persist-credentials: false
       - name: Build verified device release
         run: |
@@ -24,8 +24,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/stage/Payload"
           ditto "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/Wuyou28Sim.app" "$RUNNER_TEMP/stage/Payload/Wuyou28Sim.app"
           cd "$RUNNER_TEMP/stage"
-          zip -qry Wuyou28-5845c6e-unsigned.ipa Payload
-          unzip -q Wuyou28-5845c6e-unsigned.ipa -d check
+          zip -qry Wuyou28-a7664a7-unsigned.ipa Payload
+          unzip -q Wuyou28-a7664a7-unsigned.ipa -d check
           app=check/Payload/Wuyou28Sim.app
           widget="$app/PlugIns/Wuyou28Lock.appex"
           for binary in "$app/Wuyou28Sim" "$widget/Wuyou28Lock"; do
@@ -37,12 +37,12 @@ jobs:
           test "$(plutil -extract NSSupportsLiveActivities raw "$app/Info.plist")" = true
           test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$widget/Info.plist")" = com.apple.widgetkit-extension
           cmp "$GITHUB_WORKSPACE/Resources/ConditionIDs.txt" "$app/ConditionIDs.txt"
-          shasum -a 256 Wuyou28-5845c6e-unsigned.ipa | tee Wuyou28-5845c6e.sha256
+          shasum -a 256 Wuyou28-a7664a7-unsigned.ipa | tee Wuyou28-a7664a7.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Wuyou28-5845c6e-unsigned
+          name: Wuyou28-a7664a7-unsigned
           retention-days: 1
           if-no-files-found: error
           path: |
-            ${{ runner.temp }}/stage/Wuyou28-5845c6e-unsigned.ipa
-            ${{ runner.temp }}/stage/Wuyou28-5845c6e.sha256
+            ${{ runner.temp }}/stage/Wuyou28-a7664a7-unsigned.ipa
+            ${{ runner.temp }}/stage/Wuyou28-a7664a7.sha256
