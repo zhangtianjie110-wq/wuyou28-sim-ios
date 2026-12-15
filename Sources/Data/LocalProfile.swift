@@ -104,7 +104,7 @@ final class LocalProfile {
                 }
                 let id = UUID()
                 let url = pageURL(id)
-                let bytes = try JSONEncoder().encode(page)
+                let bytes = try JSONEncoder().encode(Array(page))
                 try (Data(SHA256.hash(data: bytes)) + bytes).write(to: url, options: options)
                 created.append(url)
                 pages.append(id)
