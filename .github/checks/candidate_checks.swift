@@ -82,6 +82,30 @@ extension LiveFeed {
         let second = matches(after: 4098, through: 8194, favorites: favorites, starts: ["07": 4098])
         precondition(first.count == 8192 && second.count == 12288)
         precondition(first.first?.0 == 4098 && second.last?.0 == 4099)
+        let root = file.deletingLastPathComponent().appendingPathComponent("batch-recovery")
+        let profile = LocalProfile(name: "batch", root: root)
+        func messages(_ hits: [(Int, [Int])]) -> [Message] {
+            hits.map { Message(title: joinCode($0.1), detail: String($0.0)) }
+        }
+        var saved = messages(first)
+        saved[0].unread = false
+        precondition(profile.writeInbox(saved, issue: 4098))
+        let folders = try FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("ProfilesV2"), includingPropertiesForKeys: nil)
+        precondition(folders.count == 1)
+        let obstruction = folders[0].appendingPathComponent("inbox-v3.bak")
+        try FileManager.default.createDirectory(at: obstruction, withIntermediateDirectories: false)
+        precondition(!profile.writeInbox(messages(second) + saved, issue: 8194))
+        try FileManager.default.removeItem(at: obstruction)
+        let retry = LocalProfile(name: "batch", root: root)
+        guard let previous = retry.restoreInbox() else { fatalError("missing first batch") }
+        precondition(previous.issue == 4098 && previous.messages == saved)
+        let replay = matches(after: previous.issue, through: 8194, favorites: favorites, starts: ["07": 4098])
+        let merged = messages(replay) + previous.messages
+        precondition(merged.count == 20480 && retry.writeInbox(merged, issue: 8194))
+        precondition(!retry.writeInbox(saved, issue: 4098))
+        let restored = LocalProfile(name: "batch", root: root).restoreInbox()
+        precondition(restored?.issue == 8194 && restored?.messages == merged)
+        precondition(Set(merged.map { $0.title + ":" + $0.detail }).count == merged.count)
         precondition(matches(after: 8194, through: 8195, favorites: [], starts: [:]).isEmpty)
         precondition(matches(after: 8195, through: 8195, favorites: favorites, starts: [:]).isEmpty)
         precondition(index.stats([7, 7, 7]).maximum == 1)

@@ -103,13 +103,14 @@ final class LocalProfile {
     }
 
     func advanceInbox(to issue: Int) -> Bool {
-        guard let committed, issue >= committed.issue else { return false }
+        guard committed != nil else { return false }
         return commitInbox(savedMessages, issue: issue, onlyIfMissing: false, reusePages: true)
     }
 
     private func commitInbox(_ messages: [Message], issue: Int, onlyIfMissing: Bool, reusePages: Bool) -> Bool {
         guard !inboxUnavailable, issue >= 0 else { return false }
         if onlyIfMissing && committed != nil { return true }
+        if let committed, issue < committed.issue { return false }
         let current = directory.appendingPathComponent("inbox-v3")
         let backup = current.appendingPathExtension("bak")
         let previousBackup = payload(backup).flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
