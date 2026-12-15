@@ -67,6 +67,10 @@ targets:
         TEST_TARGET_NAME: Wuyou28Sim
         SWIFT_VERSION: '5.0'
 schemes:
+  Wuyou28Sim:
+    build:
+      targets:
+        Wuyou28Sim: all
   Wuyou28Interactions:
     build:
       targets:
