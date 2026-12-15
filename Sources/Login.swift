@@ -25,8 +25,8 @@ struct InputRow: View {
 
 struct LoginView: View {
     @EnvironmentObject private var model: Model
-    @State private var name = "demo"
-    @State private var password = "demo1234"
+    @State private var name = ""
+    @State private var password = ""
     @State private var again = ""
     @State private var newName = ""
     @State private var newPassword = ""
@@ -66,7 +66,7 @@ struct LoginView: View {
             }.buttonStyle(.plain)
         }
         .padding(.horizontal, 6)
-        BigButton(title: "登录") { model.login(name, password, remember: remember) }
+        BigButton(title: "登录") { Task { await model.login(name, password, remember: remember) } }
         Button { withAnimation { model.registering = true } } label: {
             Text("免费注册").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.blue)
         }.buttonStyle(.plain)
@@ -76,7 +76,7 @@ struct LoginView: View {
         InputRow(icon: "ic-user", placeholder: "请设置账号", text: $newName)
         InputRow(icon: "ic-lock", placeholder: "请设置密码", text: $newPassword, secret: true)
         InputRow(icon: "ic-lock", placeholder: "请再次输入密码", text: $again, secret: true)
-        BigButton(title: "注册") { model.register(newName, newPassword, again) }
+        BigButton(title: "注册") { Task { await model.register(newName, newPassword, again) } }
         HStack(spacing: 4) {
             Text("已有账号？").font(.system(size: 13)).foregroundStyle(Theme.muted)
             Button { withAnimation { model.registering = false } } label: {

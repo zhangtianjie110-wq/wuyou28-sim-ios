@@ -121,13 +121,19 @@ private struct LockScreenView: View {
 }
 
 struct DrawLiveActivity: Widget {
+    private func displayState(_ context: ActivityViewContext<DrawActivityAttributes>) -> DrawState {
+        var state = context.state
+        if context.isStale { state.phase = .late }
+        return state
+    }
+
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DrawActivityAttributes.self) { context in
-            LockScreenView(state: context.state)
+            LockScreenView(state: displayState(context))
                 .activityBackgroundTint(page.opacity(0.92))
                 .activitySystemActionForegroundColor(ink)
         } dynamicIsland: { context in
-            let state = context.state
+            let state = displayState(context)
             let sum = "\(state.digits.reduce(0, +))"
             // 灵动岛底色永远是黑的
             return DynamicIsland {

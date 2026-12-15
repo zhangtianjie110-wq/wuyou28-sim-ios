@@ -1,5 +1,4 @@
 import SwiftUI
-import CryptoKit
 import UserNotifications
 import Network
 
@@ -129,7 +128,8 @@ final class Model: ObservableObject {
     @Published var numbers = [7, 7, 7]
     @Published var slot = 2
     private var profile: LocalProfile?
-    @Published var starred: [String] = [] { didSet { profile?.save("stars", starred) } }
+    private var favoriteStarts: [String: Int] = [:]
+    @Published var starred: [String] = []
 
     @Published var missSel: Int?            // nil = 倍数最高的那个
     @Published var condHomeKind = 0         // 0 全部 1 二串 2 三串 3 收藏
@@ -215,10 +215,14 @@ final class Model: ObservableObject {
         let legacy = migrate ? load("simInboxV1", Inbox(issue: store.integer(forKey: "simAnnouncedIssue"),
             messages: load("messages", initial))) : Inbox(issue: 0, messages: initial)
         var seenStars = Set<String>()
-        starred = local.read("stars", fallback: migrate ? load("starred2", [String]()) : []).filter {
+        let savedFavorites = local.read("favoritesV3", fallback: LocalProfile.Favorites?.none)
+        let keys = savedFavorites?.keys ?? local.read("stars", fallback: migrate ? load("starred2", [String]()) : [])
+        starred = keys.filter {
             let nums = parseKey($0)
             return (1...3).contains(nums.count) && nums.allSatisfy { (0...27).contains($0) } && joinKey(nums) == $0 && seenStars.insert($0).inserted
         }
+        let savedStarts = savedFavorites?.starts ?? [:]
+        favoriteStarts = savedStarts.filter { seenStars.contains($0.key) && $0.value >= 0 }
         var seenTasks = Set<Int>()
         tasks = local.read("tasks", fallback: migrate ? load("tasks", [SimTask]()) : []).filter { task in
             task.id > 0 && (1...3).contains(task.nums.count) &&
@@ -276,6 +280,12 @@ final class Model: ObservableObject {
             Task { @MainActor in
                 self?.refreshRequested = true
                 if let self, self.loggedIn { await self.askNotification(requestIfNeeded: false) }
+            }
+        }
+        NotificationCenter.default.addObserver(forName: UIApplication.significantTimeChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.refreshRequested = true
+                self?.nextAudit = .distantPast
             }
         }
         start()
@@ -350,7 +360,7 @@ final class Model: ObservableObject {
         guard !offline, !loading, !draws.isEmpty else { return }
         let remaining = max(0, Int(deadline.timeIntervalSinceNow.rounded(.up)))
         if maintenance > 0 {
-            maintenance = remaining
+            if maintenance != remaining { maintenance = remaining }
         } else if seconds != remaining { seconds = remaining }
         if remaining == 0 && !late { late = true; refreshRequested = true }
     }
@@ -376,11 +386,13 @@ final class Model: ObservableObject {
                 let previous = draws.first?.issue
                 deadline = update.deadline
                 let remaining = max(0, Int(deadline.timeIntervalSinceNow.rounded(.up)))
-                maintenanceEnd = update.maintenanceUntil ?? maintenanceEnd
-                maintenance = update.maintenanceUntil == nil ? 0 : remaining
+                if let resume = update.maintenanceUntil, maintenanceEnd != resume { maintenanceEnd = resume }
+                let maintenanceSeconds = update.maintenanceUntil == nil ? 0 : remaining
+                if maintenance != maintenanceSeconds { maintenance = maintenanceSeconds }
                 Model.interval = max(150, maintenance > 0 ? 150 : remaining)
-                seconds = maintenance > 0 ? 0 : remaining
-                late = remaining == 0
+                let countdown = maintenance > 0 ? 0 : remaining
+                if seconds != countdown { seconds = countdown }
+                if late != (remaining == 0) { late = remaining == 0 }
                 if let latest = update.recent.first {
                     if let previous, latest.issue == previous + 1, !offline, !loading, maintenance == 0,
                        !UIAccessibility.isReduceMotionEnabled, UIApplication.shared.applicationState == .active {
@@ -391,16 +403,23 @@ final class Model: ObservableObject {
                 }
                 guard !draws.isEmpty else { throw URLError(.cannotParseResponse) }
                 if inboxNeedsRetry { flushMessages() }
-                let cursor = checkedIssue
-                if let active = profile, cursor < history.sums.count {
+                if let active = profile, checkedIssue < history.sums.count {
                     let favorites = starred
-                    let matches = await client.matches(after: cursor, favorites: favorites)
-                    if profile === active && favorites == starred {
-                        announce(matches, latest: history.sums.count)
+                    let starts = favoriteStarts
+                    let latest = history.sums.count
+                    while checkedIssue < latest && !inboxNeedsRetry {
+                        let end = checkedIssue == 0 || favorites.isEmpty ? latest : min(checkedIssue + 4096, latest)
+                        let matches = await client.matches(after: checkedIssue, through: end, favorites: favorites, starts: starts)
+                        guard !Task.isCancelled, profile === active, favorites == starred, starts == favoriteStarts else {
+                            refreshRequested = true
+                            break
+                        }
+                        announce(matches, latest: end)
+                        if end < latest { await Task.yield() }
                     }
                 }
-                offline = connected == false
-                loading = false
+                if offline != (connected == false) { offline = connected == false }
+                if loading { loading = false }
                 updateTime()
                 syncLockScreen()
                 if verify { nextAudit = Date().addingTimeInterval(300) }
@@ -442,7 +461,7 @@ final class Model: ObservableObject {
             let code = joinCode(nums)
             let detail = nums.map(String.init).joined(separator: " - ") + " · 第 \(issue) 期"
             additions.append(Message(code: code, title: "\(code) 收藏开奖", detail: detail))
-            guard issue == latest else { continue }
+            guard issue == latest, issue == history.sums.count else { continue }
             let hour = Calendar.current.component(.hour, from: Date())
             if remindHit && !(remindQuiet && (hour >= 23 || hour < 8)) {
                 let content = UNMutableNotificationContent()
@@ -450,7 +469,7 @@ final class Model: ObservableObject {
                 content.body = detail
                 if remindSound { content.sound = .default }
                 let request = UNNotificationRequest(identifier: "hit-\(issue)-\(code)", content: content, trigger: nil)
-                UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
+                deliver(request, issue: issue, favorite: joinKey(nums))
             }
         }
         checkedIssue = latest
@@ -530,8 +549,22 @@ final class Model: ObservableObject {
 
     func toggleStar(_ nums: [Int]? = nil) {
         let key = joinKey(nums ?? picked)
-        if let i = starred.firstIndex(of: key) { starred.remove(at: i); show("已取消收藏") }
-        else { starred.append(key); show("已收藏组合 \(key)") }
+        let removing = starred.contains(key)
+        var updated = starred
+        var starts = favoriteStarts
+        if removing {
+            updated.removeAll { $0 == key }
+            starts.removeValue(forKey: key)
+        } else {
+            updated.append(key)
+            starts[key] = max(checkedIssue, history.sums.count)
+        }
+        if let profile {
+            guard profile.save("favoritesV3", LocalProfile.Favorites(keys: updated, starts: starts)) else { return }
+        }
+        favoriteStarts = starts
+        starred = updated
+        show(removing ? "已取消收藏" : "已收藏组合 \(key)")
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
@@ -567,6 +600,8 @@ final class Model: ObservableObject {
     /// 同一组号码只有一个任务，再次开始就用新设置重新跑
     func startTask(stake: Double, rounds: Int) {
         let nums = newNumbers
+        guard (1...3).contains(nums.count), nums.allSatisfy({ (0...27).contains($0) }),
+              (1...1000).contains(rounds), (0.5...10000).contains(stake), stake.isFinite else { return }
         if let i = tasks.firstIndex(where: { $0.nums == nums }) {
             tasks[i] = SimTask(id: tasks[i].id, nums: nums, total: rounds, stake: stake)
             selectedTask = tasks[i].id
@@ -584,32 +619,64 @@ final class Model: ObservableObject {
 
     // MARK: 账号（只存在本机）
 
-    private func digest(_ text: String) -> String {
-        SHA256.hash(data: Data(text.utf8)).map { String(format: "%02x", $0) }.joined()
+    private func deliver(_ request: UNNotificationRequest, issue: Int, favorite: String) {
+        Task { [weak self, weak owner = profile] in
+            for attempt in 0...1 {
+                guard let self, let owner, self.profile === owner, self.remindHit,
+                      self.starred.contains(favorite), self.draws.first?.issue == issue else { return }
+                let hour = Calendar.current.component(.hour, from: Date())
+                if self.remindQuiet && (hour >= 23 || hour < 8) { return }
+                do {
+                    try await UNUserNotificationCenter.current().add(request)
+                    return
+                } catch {
+                    NSLog("Local notification failed (%ld)", (error as NSError).code)
+                    guard attempt == 0, !Task.isCancelled else { return }
+                    do { try await Task.sleep(for: .seconds(2)) } catch { return }
+                }
+            }
+        }
     }
+
+    private var authenticating = false
     private var accounts: [String: String] {
-        get { load("accounts", ["demo": digest("demo1234")]) }
+        get { load("accounts", [:]) }
         set { save("accounts", newValue) }
     }
 
-    func login(_ name: String, _ password: String, remember: Bool) {
+    func login(_ name: String, _ password: String, remember: Bool) async {
+        guard !authenticating, !loggedIn else { return }
+        authenticating = true
+        defer { authenticating = false }
         let name = name.trimmingCharacters(in: .whitespaces)
         if name.isEmpty || password.isEmpty { return show("请输入账号和密码") }
-        if accounts[name] != digest(password) { return show("账号或密码不对") }
+        guard let saved = accounts[name], let record = await Task.detached(priority: .userInitiated, operation: {
+            LocalPassword.record(password, existing: saved)
+        }).value else { return show("账号或密码不对") }
+        guard !registering, !Task.isCancelled else { return }
+        if record != saved { accounts[name] = record }
         openProfile(name)
         store.set(name, forKey: "username")
         store.set(remember ? Date().timeIntervalSince1970 + 7 * 86400 : 0, forKey: "sessionUntil")
         withAnimation { loggedIn = true; screen = .tabs; tab = .home }
     }
-    func register(_ name: String, _ password: String, _ again: String) {
+    func register(_ name: String, _ password: String, _ again: String) async {
+        guard !authenticating, !loggedIn else { return }
+        authenticating = true
+        defer { authenticating = false }
         let name = name.trimmingCharacters(in: .whitespaces)
         if name.isEmpty { return show("请设置账号") }
+        if let data = store.data(forKey: "accounts"), (try? JSONDecoder().decode([String: String].self, from: data)) == nil {
+            NSLog("Local account data unavailable; registration not saved")
+            return
+        }
         if accounts[name] != nil { return show("这个账号已经注册过") }
         if password.count < 6 { return show("密码至少 6 位") }
         if password != again { return show("两次输入的密码不一致") }
-        var all = accounts
-        all[name] = digest(password)
-        accounts = all
+        guard let record = await Task.detached(priority: .userInitiated, operation: {
+            LocalPassword.record(password)
+        }).value, registering, !Task.isCancelled else { return }
+        accounts[name] = record
         show("注册成功，请登录")
         withAnimation { registering = false }
     }

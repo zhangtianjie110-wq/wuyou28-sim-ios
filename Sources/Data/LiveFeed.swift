@@ -87,22 +87,22 @@ actor LiveFeed {
         return FeedUpdate(index: index, recent: latest.recent, deadline: .distantPast)
     }
 
-    func matches(after cursor: Int, favorites: [String]) -> [(Int, [Int])] {
-        guard cursor > 0, cursor < index.sums.count, !favorites.isEmpty else { return [] }
+    func matches(after cursor: Int, through end: Int, favorites: [String], starts: [String: Int]) -> [(Int, [Int])] {
+        guard cursor > 0, cursor < end, end <= index.sums.count, !favorites.isEmpty else { return [] }
         let offsets = [0, 0, 28, 812]
-        var keys: [Int: [Int]] = [:]
+        var keys: [Int: (numbers: [Int], start: Int)] = [:]
         for favorite in favorites {
             let numbers = parseKey(favorite)
             guard (1...3).contains(numbers.count), numbers.allSatisfy({ (0...27).contains($0) }) else { continue }
-            keys[offsets[numbers.count] + numbers.reduce(0) { $0 * 28 + $1 }] = numbers
+            keys[offsets[numbers.count] + numbers.reduce(0) { $0 * 28 + $1 }] = (numbers, starts[favorite] ?? 0)
         }
         var result: [(Int, [Int])] = []
-        for issue in stride(from: index.sums.count, to: cursor, by: -1) {
+        for issue in stride(from: end, to: cursor, by: -1) {
             var code = 0
             var place = 1
             for width in 1...min(3, issue) {
                 code += Int(index.sums[issue - width]) * place
-                if let numbers = keys[offsets[width] + code] { result.append((issue, numbers)) }
+                if let match = keys[offsets[width] + code], issue > match.start { result.append((issue, match.numbers)) }
                 place *= 28
             }
         }
@@ -146,7 +146,7 @@ actor LiveFeed {
             return update(replacement, recent: recentDraws, started: retryStarted, received: retryReceived)
         }
         try Task.checkCancellation()
-        let changed = !snapshot.recent.isEmpty && snapshot.recent != recentDraws
+        let changed = !snapshot.sums.isEmpty || (!snapshot.recent.isEmpty && snapshot.recent != recentDraws)
         if changed {
             if !snapshot.sums.isEmpty { index.append(snapshot.sums) }
             recentDraws = snapshot.recent

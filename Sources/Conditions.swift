@@ -25,10 +25,12 @@ enum ConditionCatalog {
         var ids: [[Int]: String] = [:]
         for line in content.split(whereSeparator: \.isNewline) {
             let parts = line.split(separator: " ")
-            guard parts.count == 2 else { return [:] }
+            guard parts.count == 2, parts[0] == String(format: "%04d", ids.count + 1) else { return [:] }
             let digits = Array(parts[1])
             guard digits.count == 4 || digits.count == 6 else { return [:] }
             let numbers = stride(from: 0, to: digits.count, by: 2).compactMap { Int(String(digits[$0...($0 + 1)])) }
+            guard numbers.count == digits.count / 2, numbers.allSatisfy({ (0...27).contains($0) }),
+                  ids[numbers] == nil else { return [:] }
             ids[numbers] = String(parts[0])
         }
         guard ids.count == 6320 else { return [:] }

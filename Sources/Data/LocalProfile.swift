@@ -2,6 +2,11 @@ import Foundation
 import CryptoKit
 
 final class LocalProfile {
+    struct Favorites: Codable {
+        let keys: [String]
+        let starts: [String: Int]
+    }
+
     struct Inbox: Codable {
         let issue: Int
         let messages: [Message]
@@ -46,9 +51,9 @@ final class LocalProfile {
             let data = try JSONEncoder().encode(value)
             if previous == data { return true }
             if let previous, (try? JSONDecoder().decode(Value.self, from: previous)) != nil {
-                try Data(contentsOf: url).write(to: backup, options: .atomic)
+                try Data(contentsOf: url).write(to: backup, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             }
-            try (Data(SHA256.hash(data: data)) + data).write(to: url, options: .atomic)
+            try (Data(SHA256.hash(data: data)) + data).write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
             return true
         } catch {
             NSLog("Local profile write failed: %@", key)

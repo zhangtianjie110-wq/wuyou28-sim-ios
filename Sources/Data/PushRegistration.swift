@@ -19,6 +19,7 @@ final class PushRegistration {
     private(set) var deviceToken: Data?
     private(set) var activityToken: Data?
     private var allowed = false
+    private var lastAttempt: ContinuousClock.Instant?
     private var activityID: String?
     private var tokenTask: Task<Void, Never>?
     private var stateTask: Task<Void, Never>?
@@ -26,8 +27,12 @@ final class PushRegistration {
     func setPermission(_ granted: Bool) {
         allowed = granted
         if granted {
+            guard deviceToken == nil else { return }
+            if let lastAttempt, lastAttempt.duration(to: .now) < .seconds(60) { return }
+            lastAttempt = .now
             UIApplication.shared.registerForRemoteNotifications()
         } else {
+            lastAttempt = nil
             deviceToken = nil
         }
     }
