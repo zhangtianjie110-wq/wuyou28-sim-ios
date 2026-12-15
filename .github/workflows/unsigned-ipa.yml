@@ -30,7 +30,7 @@ jobs:
           widget="$app/PlugIns/Wuyou28Lock.appex"
           for binary in "$app/Wuyou28Sim" "$widget/Wuyou28Lock"; do
             test -x "$binary"
-            xcrun lipo -verify_arch arm64 "$binary"
+            xcrun lipo "$binary" -verify_arch arm64
           done
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.wuyou28.sim
           test "$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")" = com.wuyou28.sim.lock
