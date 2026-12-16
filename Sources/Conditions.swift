@@ -125,6 +125,9 @@ extension Model {
         return condDir < 0 ? ranked : cached("reverse-" + key) { Array(ranked.reversed()) }
     }
 
+    /// 同步数一遍（检查脚本用）；和面板在后台用的是同一段计算
+    func conditionCount(_ draft: CondFilter) -> Int { conditionCountJob(draft)() }
+
     /// 不用算或者已经算好的数量，马上就能给出；否则返回 nil，交给后台去数
     func quickConditionCount(_ draft: CondFilter) -> Int? {
         if !draft.isOn { return searchPool().count }
