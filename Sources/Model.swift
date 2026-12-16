@@ -180,10 +180,26 @@ final class Model: ObservableObject {
 
     func saveTasks(_ list: [SimTask], ledger: [String: Decimal]? = nil) -> Bool {
         let next = LocalProfile.Simulation(tasks: list, ledger: ledger ?? simulation.ledger)
-        if let profile, !profile.saveSimulation(next) { return false }
+        // 和后台写排在同一个队列里，保证磁盘上的先后顺序和操作顺序一致
+        if let profile, !diskQueue.sync(execute: { profile.saveSimulation(next) }) { return false }
         simulation = next
         return true
     }
+
+    /// 模拟每 4 秒跑一轮，写盘放到后台，不占主线程。
+    /// 每次写的是完整状态，某次写失败下一轮会整份重写。
+    private func saveTasksInBackground(_ list: [SimTask], ledger: [String: Decimal]) -> Bool {
+        // 本地数据损坏、不允许覆盖时，和原来一样不推进
+        if let profile, !profile.simulationWritable { return false }
+        let next = LocalProfile.Simulation(tasks: list, ledger: ledger)
+        simulation = next
+        guard let profile else { return true }
+        diskQueue.async {
+            if !profile.saveSimulation(next) { NSLog("Simulation write failed; retrying next round") }
+        }
+        return true
+    }
+    private let diskQueue = DispatchQueue(label: "com.wuyou28.sim.disk", qos: .utility)
     @Published var selectedTask = 0
     @Published var newNumbers = [7, 14, 21]
 
@@ -321,7 +337,7 @@ final class Model: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 if self.pendingWrite != nil || self.inboxNeedsRetry { self.flushMessages() }
-                self.clearStatistics()
+                self.trimStatistics()
             }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -403,6 +419,13 @@ final class Model: ObservableObject {
                 self.runSimulation()
             }
         }
+    }
+
+    /// 切到后台只丢掉占内存大的间隔数据；条件列表和遗漏结果留着，回来时条件页不用全部重算。
+    /// 系统内存紧张时仍然全部清空（见 didReceiveMemoryWarning）
+    private func trimStatistics() {
+        gapCache.removeAll()
+        shares.removeAll()
     }
 
     /// 对齐到倒计时的整秒边界再醒来：固定睡 1 秒会慢慢漂移，偶尔一次跳两秒（74 直接到 72）
@@ -511,7 +534,7 @@ final class Model: ObservableObject {
             guard draws.first?.issue == next.issue, tab == .home, screen == .tabs,
                   UIApplication.shared.applicationState == .active else { return }
             landed = next.issue
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            Haptics.success()
             try? await Task.sleep(for: .milliseconds(1500))
             if landed == next.issue { landed = nil }
         }
@@ -559,6 +582,8 @@ final class Model: ObservableObject {
     var key: String { joinKey(picked) }
 
     func summary(_ nums: [Int]) -> Summary { history.summary(nums) }
+    /// 当前历史数据的副本（写时复制，不会真的拷贝），给后台计算用
+    var historySnapshot: HistoryIndex { history }
 
     func stats(_ nums: [Int]) -> Stats {
         if let result = gapCache[nums] { return result }
@@ -625,7 +650,7 @@ final class Model: ObservableObject {
         favoriteStarts = starts
         starred = updated
         show(removing ? "已取消收藏" : "已收藏组合 \(key)")
-        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        Haptics.light()
     }
 
     // MARK: 模拟
@@ -658,10 +683,10 @@ final class Model: ObservableObject {
         guard played else { return }
         var totals = ledger
         totals[Model.dayKey(Date()), default: 0] += change
-        guard saveTasks(list, ledger: totals) else { return }
+        guard saveTasksInBackground(list, ledger: totals) else { return }
         for numbers in hits {
             show("\(joinCode(numbers)) 全部中了")
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            Haptics.success()
         }
     }
 

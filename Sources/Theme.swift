@@ -84,7 +84,22 @@ struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.spring(duration: 0.25), value: configuration.isPressed)
+            // 手指一按下就唤醒震动马达，松手时的反馈不会慢半拍
+            .onChange(of: configuration.isPressed) { _, pressed in if pressed { Haptics.prepare() } }
     }
+}
+
+/// 震动反馈：复用同一组发生器，每次用完立刻 prepare 下一次，避免第一下延迟
+@MainActor
+enum Haptics {
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+    private static let lightGenerator = UIImpactFeedbackGenerator(style: .light)
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+
+    static func selection() { selectionGenerator.selectionChanged(); selectionGenerator.prepare() }
+    static func light() { lightGenerator.impactOccurred(); lightGenerator.prepare() }
+    static func success() { notificationGenerator.notificationOccurred(.success); notificationGenerator.prepare() }
+    static func prepare() { selectionGenerator.prepare(); lightGenerator.prepare() }
 }
 
 struct PillLabel: View {
@@ -171,7 +186,7 @@ struct SegmentBar: View {
                 let on = selected == i
                 Button {
                     withAnimation(.spring(duration: 0.3)) { pick(i) }
-                    UISelectionFeedbackGenerator().selectionChanged()
+                    Haptics.selection()
                 } label: {
                     Text(items[i])
                         .font(.system(size: fontSize, weight: on ? .bold : .regular))

@@ -12,7 +12,7 @@ struct GapChart: View {
     @State private var hold: Task<Void, Never>?     // 长按
     @State private var coast: Task<Void, Never>?    // 惯性滚动结束后收尾
     @State private var glide: Glide?                // 正在惯性滚动
-    @State private var edge: Task<Void, Never>?     // 拖到边上自动翻
+    @State private var drift: Drift?                // 拖到边上自动翻
 
     private enum Kind { case pan, scrub }
     /// 惯性滚动按时间算位置（每毫秒速度乘 0.994），跟着屏幕刷新逐帧画，不靠 16ms 定时器，120Hz 屏也不抖
@@ -30,13 +30,31 @@ struct GapChart: View {
             return max(0, min(limit, from + speed * CGFloat((1 - pow(Self.decay, ms)) / -log(Self.decay))))
         }
     }
+    /// 按住拖到边上时匀速往那边翻，同样按时间算位置、逐帧画
+    private struct Drift {
+        let start: Date
+        let from: CGFloat
+        let way: CGFloat
+        let rate: CGFloat               // 每毫秒多少点
+        let limit: CGFloat
+        func position(at date: Date) -> CGFloat {
+            let ms = CGFloat(max(0, date.timeIntervalSince(start) * 1000))
+            return max(0, min(limit, from + way * rate * ms))
+        }
+    }
     private struct Touch { let origin: CGPoint; let start: Date; let back: CGFloat; var x: CGFloat; var kind: Kind? }
 
     private let left: CGFloat = 30, top: CGFloat = 46, footer: CGFloat = 18
 
+    /// 要画的那一段数据只在换组合、换次数时算一次；拖动时每帧重画不再复制整段历史
+    private let data: [Int]
+    private let peak: Int
+
     init(stats: Stats, shown: Int) {
         self.stats = stats
         self.shown = shown
+        data = Array(stats.gaps.suffix(shown + 1))
+        peak = data.max() ?? 1
     }
 
     private struct Plot {
@@ -57,9 +75,8 @@ struct GapChart: View {
     }
 
     private func plot(_ size: CGSize) -> Plot {
-        let data = Array(stats.gaps.suffix(shown + 1))
         let average = Double(max(1, stats.average))
-        let k = min(6, max(2, Int((Double(data.max() ?? 1) / average).rounded(.up))))
+        let k = min(6, max(2, Int((Double(peak) / average).rounded(.up))))
         let width = max(1, size.width - left)
         let step = max(2.5, (width - 10) / CGFloat(max(1, data.count)))
         return Plot(data: data, average: average, k: k, width: width, height: max(60, size.height - footer),
@@ -68,21 +85,22 @@ struct GapChart: View {
 
     private func clamp(_ v: CGFloat, _ p: Plot) -> CGFloat { max(0, min(p.maxOffset, v)) }
     private func offset(_ p: Plot) -> CGFloat { p.maxOffset - clamp(back, p) }
-    private func current(_ p: Plot, at date: Date) -> CGFloat { glide?.position(at: date) ?? back }
+    private func current(_ p: Plot, at date: Date) -> CGFloat { drift?.position(at: date) ?? glide?.position(at: date) ?? back }
 
     var body: some View {
         GeometryReader { geo in
             let p = plot(geo.size)
-            TimelineView(.animation(paused: glide == nil)) { timeline in
+            TimelineView(.animation(paused: glide == nil && drift == nil)) { timeline in
                 let now = current(p, at: timeline.date)
-                Canvas { ctx, size in draw(&ctx, size, p, back: now) }
+                let pick = drift != nil ? touch.map { p.index($0.x - left, p.maxOffset - now) } ?? selected : selected
+                Canvas { ctx, size in draw(&ctx, size, p, back: now, selected: pick) }
             }
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { changed($0, p) }
                     .onEnded { ended($0, p) })
         }
-        .onDisappear { hold?.cancel(); stopGlide(); edge?.cancel(); touch = nil }
+        .onDisappear { hold?.cancel(); stopGlide(); drift = nil; touch = nil }
     }
 
     // MARK: 手势
@@ -97,7 +115,7 @@ struct GapChart: View {
                 guard !Task.isCancelled, let t = touch, t.kind == nil else { return }
                 touch?.kind = .scrub
                 selected = p.index(t.x - left, offset(p))
-                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                Haptics.light()
             }
         }
         guard var t = touch else { return }
@@ -119,7 +137,7 @@ struct GapChart: View {
     }
 
     private func ended(_ value: DragGesture.Value, _ p: Plot) {
-        hold?.cancel(); edge?.cancel(); edge = nil
+        hold?.cancel(); stopDrift(p)
         defer { touch = nil }
         guard let t = touch else { return }
         switch t.kind {
@@ -155,23 +173,27 @@ struct GapChart: View {
     }
 
     private func followEdge(_ p: Plot) {
-        guard edge == nil else { return }
-        edge = Task { @MainActor in
-            while !Task.isCancelled, let t = touch {
-                let x = t.x - left
-                let way: CGFloat = x < 28 ? 1 : x > p.width - 28 ? -1 : 0
-                if way == 0 || clamp(back + way, p) == clamp(back, p) { break }
-                back = clamp(back + way * max(4, p.step * 1.2), p)
-                selected = p.index(x, offset(p))
-                try? await Task.sleep(for: .milliseconds(16))
-            }
-            edge = nil
-        }
+        guard let t = touch else { return stopDrift(p) }
+        let x = t.x - left
+        let way: CGFloat = x < 28 ? 1 : x > p.width - 28 ? -1 : 0
+        if way == 0 { return stopDrift(p) }
+        if drift?.way == way { return }
+        stopDrift(p)
+        // 原来每 16ms 翻 max(4, 1.2 根柱子)，速度保持不变
+        drift = Drift(start: Date(), from: clamp(back, p), way: way, rate: max(4, p.step * 1.2) / 16, limit: p.maxOffset)
+    }
+
+    /// 停下自动翻页，把位置和选中的柱子定下来
+    private func stopDrift(_ p: Plot) {
+        guard let d = drift else { return }
+        back = d.position(at: Date())
+        drift = nil
+        if let t = touch { selected = p.index(t.x - left, offset(p)) }
     }
 
     // MARK: 画图
 
-    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize, _ p: Plot, back: CGFloat) {
+    private func draw(_ ctx: inout GraphicsContext, _ size: CGSize, _ p: Plot, back: CGFloat, selected: Int?) {
         let n = p.data.count
         let off = p.maxOffset - clamp(back, p)
         let first = max(1, stats.count - n + 2)

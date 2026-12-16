@@ -26,7 +26,8 @@ struct HomeView: View {
         .scrollIndicators(.hidden)
         .scrollClipDisabled()
         .zIndex(-1)
-        .mask { Rectangle().padding(.top, -10).ignoresSafeArea() }
+        // 只裁掉顶部（留 10 点给阴影），其它方向不裁。用矩形裁剪代替 mask，滚动时不用每帧离屏渲染
+        .clipShape(TopEdgeClip(overflow: 10))
     }
 
     /// 加载中 / 断网：没有卡片，居中放在页面背景上
@@ -93,7 +94,7 @@ struct HomeView: View {
         HStack {
             // 白天 / 黑夜切换
             Button {
-                UISelectionFeedbackGenerator().selectionChanged()
+                Haptics.selection()
                 model.theme = scheme == .dark ? "light" : "dark"
             } label: {
                 Icon(scheme == .dark ? "ic-moon" : "ic-sun", 20)
@@ -228,6 +229,16 @@ struct HomeView: View {
             sum().frame(width: 46)
             form().frame(width: 40, alignment: .trailing)
         }
+    }
+}
+
+/// 只在顶边往上 overflow 处裁剪，左右和下方放开（等同原来的 mask + ignoresSafeArea）
+struct TopEdgeClip: Shape {
+    let overflow: CGFloat
+    func path(in rect: CGRect) -> Path {
+        let open: CGFloat = 10_000
+        return Path(CGRect(x: rect.minX - open, y: rect.minY - overflow,
+                           width: rect.width + open * 2, height: rect.height + overflow + open))
     }
 }
 

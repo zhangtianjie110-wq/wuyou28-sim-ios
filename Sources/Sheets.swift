@@ -97,7 +97,7 @@ struct CounterPanel: View {
         let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
         return Button {
             withAnimation(.spring(duration: 0.25)) { value = n }
-            UISelectionFeedbackGenerator().selectionChanged()
+            Haptics.selection()
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(n == 0 ? "全部" : "\(n)").font(.system(size: n == 0 ? 24 : 38, weight: .bold)).monospacedDigit()
@@ -145,7 +145,7 @@ struct Keypad: View {
                     Button {
                         draft[current] = n
                         if current < draft.count - 1 { current += 1 }
-                        UISelectionFeedbackGenerator().selectionChanged()
+                        Haptics.selection()
                     } label: {
                         Text(String(format: "%02d", n)).font(.system(size: 15, weight: .bold)).monospacedDigit()
                             .foregroundStyle(draft[current] == n ? Color.white : Theme.blue)

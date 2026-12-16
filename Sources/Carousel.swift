@@ -40,7 +40,7 @@ struct Carousel<Card: View>: View {
                 .onChange(of: position) { _, value in
                     guard flying == nil, let value, value != index else { return }
                     index = value
-                    UISelectionFeedbackGenerator().selectionChanged()
+                    Haptics.selection()
                 }
                 .onChange(of: index) { _, value in go(to: value) }
             }

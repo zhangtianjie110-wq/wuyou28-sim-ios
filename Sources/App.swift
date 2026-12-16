@@ -27,18 +27,27 @@ struct RootView: View {
             if !model.loggedIn {
                 LoginView()
             } else {
-                switch model.screen {
-                case .tabs: tabs
-                case .messages: MessagesView().swipeBack { model.go(tab: .home) }.transition(.move(edge: .trailing))
+                // 首页一直留在底下：进出消息中心像系统导航一样从上面滑过，右滑返回时边拖边露出首页，
+                // 回来时首页滚动位置也还在
+                tabs
+                    .allowsHitTesting(model.screen == .tabs)
+                    .accessibilityHidden(model.screen != .tabs)
+                if model.screen == .messages {
+                    MessagesView()
+                        .background(Theme.bg.ignoresSafeArea())
+                        .swipeBack { model.go(tab: .home) }
+                        .transition(.move(edge: .trailing))
+                        .zIndex(1)
                 }
             }
-            SheetLayer()
+            SheetLayer().zIndex(2)
             if let message = model.toast {
                 Text(message).font(.system(size: 13, weight: .semibold)).foregroundStyle(.white)
                     .padding(.horizontal, 18).padding(.vertical, 11)
                     .background(.black.opacity(0.82), in: Capsule())
                     .frame(maxHeight: .infinity, alignment: .bottom)
                     .padding(.bottom, 100).transition(.opacity).allowsHitTesting(false)
+                    .zIndex(3)
             }
             if splash && !reduceMotion {
                 SplashView { withAnimation(.easeOut(duration: 0.3)) { splash = false } }
@@ -58,7 +67,7 @@ struct RootView: View {
     /// 系统自带的液态玻璃底栏：按住可左右拖动切换
     private var tabs: some View {
         TabView(selection: Binding(get: { model.tab }, set: {
-            if $0 != model.tab { UISelectionFeedbackGenerator().selectionChanged() }
+            if $0 != model.tab { Haptics.selection() }
             model.tab = $0; model.sheet = nil
         })) {
             ForEach(Tab.allCases, id: \.self) { tab in

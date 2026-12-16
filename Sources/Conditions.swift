@@ -59,6 +59,12 @@ extension Model {
     }
 
     private func matches(_ c: Condition, _ f: CondFilter?) -> Bool {
+        Self.passes(c, f, lastGap: { lastGap($0) }, share: { share($0, within: $1) })
+    }
+
+    /// 筛选规则本身；不读写 Model，后台线程也能用
+    nonisolated static func passes(_ c: Condition, _ f: CondFilter?, lastGap: ([Int]) -> Int,
+                       share: ([Int], Double) -> Double) -> Bool {
         guard let f, f.isOn else { return true }
         func inRange(_ v: Double, _ lo: Double, _ hi: Double?, _ base: Double) -> Bool {
             (lo == base && hi == nil) || (v >= lo && v <= (hi ?? .infinity))
@@ -68,7 +74,7 @@ extension Model {
            (c.mean == 0 || !inRange(Double(lastGap(c.nums)) / c.mean, f.lastLo, f.lastHi, 0)) { return false }
         if f.oddLo != 1000 || f.oddHi != nil,
            !inRange(Double(oddsOf(c.nums)), f.oddLo, f.oddHi, 1000) { return false }
-        if let least = f.shareP, share(c.nums, within: f.shareK) < least { return false }
+        if let least = f.shareP, share(c.nums, f.shareK) < least { return false }
         return true
     }
 
@@ -119,11 +125,31 @@ extension Model {
         return condDir < 0 ? ranked : cached("reverse-" + key) { Array(ranked.reversed()) }
     }
 
-    func conditionCount(_ draft: CondFilter) -> Int {
+    /// 不用算或者已经算好的数量，马上就能给出；否则返回 nil，交给后台去数
+    func quickConditionCount(_ draft: CondFilter) -> Int? {
+        if !draft.isOn { return searchPool().count }
+        if draft == filter { return allConditions().count }
+        return nil
+    }
+
+    /// 把要数的条件和历史数据打包好，可以拿到后台线程去数，转滚轮时主线程不卡
+    func conditionCountJob(_ draft: CondFilter) -> @Sendable () -> Int {
         let pool = searchPool()
-        guard draft.isOn else { return pool.count }
-        return pool.reduce(into: 0) { count, numbers in
-            if matches(condition(numbers), draft) { count += 1 }
+        let index = historySnapshot
+        return {
+            guard draft.isOn else { return pool.count }
+            var shares: [[Int]: Double] = [:]
+            return pool.reduce(into: 0) { count, numbers in
+                let s = index.summary(numbers)
+                let c = Condition(nums: numbers, id: "", current: s.current, average: s.average, mean: s.mean)
+                let ok = Model.passes(c, draft, lastGap: { index.previous($0) ?? 0 }, share: { nums, k in
+                    if let saved = shares[nums] { return saved }
+                    let value = index.share(nums, within: k) ?? 0
+                    shares[nums] = value
+                    return value
+                })
+                if ok { count += 1 }
+            }
         }
     }
 }
@@ -204,7 +230,7 @@ struct ConditionsView: View {
                             .accessibilityAddTraits(model.condFirst == i ? .isSelected : [])
                             .onTapGesture {
                                 model.condFirst = model.condFirst == i ? nil : i
-                                UISelectionFeedbackGenerator().selectionChanged()
+                                Haptics.selection()
                             }
                     }
                 }

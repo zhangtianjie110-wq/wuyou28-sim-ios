@@ -91,19 +91,35 @@ struct FilterPanel: View {
                 }
             }
         }
-        .onChange(of: model.historyRevision, initial: true) { _, _ in updateCount() }
-        .task(id: draft) { @MainActor in
+        .onChange(of: model.historyRevision, initial: true) { _, _ in countedDraft = nil; quickCount() }
+        .task(id: CountRequest(draft: draft, revision: model.historyRevision)) { @MainActor in
             guard countedDraft != draft else { return }
             do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
             guard !Task.isCancelled, countedDraft != draft else { return }
-            updateCount()
+            if quickCount() { return }
+            // 5870 个组合逐个判断，放到后台去数，转滚轮和面板动画都不会被卡住
+            let target = draft
+            let job = model.conditionCountJob(target)
+            let count = await Task.detached(priority: .userInitiated) { job() }.value
+            guard !Task.isCancelled, draft == target else { return }
+            matches = count
+            countedDraft = target
         }
         .onDisappear { ordering?.cancel() }
     }
 
-    private func updateCount() {
-        matches = model.conditionCount(draft)
+    private struct CountRequest: Equatable {
+        let draft: CondFilter
+        let revision: Int
+    }
+
+    /// 不用数或者已经数过的情况马上给结果
+    @discardableResult
+    private func quickCount() -> Bool {
+        guard let count = model.quickConditionCount(draft) else { return false }
+        matches = count
         countedDraft = draft
+        return true
     }
 
     private func spec(_ side: Int) -> WheelSpec {
