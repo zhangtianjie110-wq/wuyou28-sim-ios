@@ -50,7 +50,7 @@ struct RootView: View {
                     .zIndex(3)
             }
             if splash && !reduceMotion {
-                SplashView { withAnimation(.easeOut(duration: 0.3)) { splash = false } }
+                SplashView(ready: !model.loggedIn || !model.loading) { withAnimation(.easeOut(duration: 0.3)) { splash = false } }
                     .transition(.opacity).zIndex(10)
             }
         }
