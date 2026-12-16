@@ -140,7 +140,13 @@ final class Model: ObservableObject {
     @Published var registering = false
 
     @Published var draws: [Draw] = []       // 新的在前
-    @Published var seconds = 0
+    /// 倒计时每秒跳一次。单独放在 countdown 里，只让显示倒计时的小视图跟着刷新，
+    /// 不再让所有页面（条件网格、遗漏、分析图表等）每秒整页重算。
+    let countdown = Countdown()
+    var seconds: Int {
+        get { countdown.seconds }
+        set { if countdown.seconds != newValue { countdown.seconds = newValue } }
+    }
     @Published private(set) var waitingForDraw = false
     var drawing: Bool { waitingForDraw || rolling != nil }
     nonisolated static let rollDuration = 0.58
@@ -386,7 +392,7 @@ final class Model: ObservableObject {
                     self?.updateTime()
                     self?.pollIfNeeded()
                 }
-                try? await Task.sleep(for: .seconds(1))
+                try? await Task.sleep(for: self?.nextTick() ?? .seconds(1))
             }
         }
         simClock = Task { [weak self] in
@@ -397,6 +403,15 @@ final class Model: ObservableObject {
                 self.runSimulation()
             }
         }
+    }
+
+    /// 对齐到倒计时的整秒边界再醒来：固定睡 1 秒会慢慢漂移，偶尔一次跳两秒（74 直接到 72）
+    private func nextTick() -> Duration {
+        let left = deadline.timeIntervalSinceNow
+        guard deadline != .distantPast, left > 0 else { return .seconds(1) }
+        var wait = left - left.rounded(.down)
+        if wait < 0.05 { wait += 1 }
+        return .milliseconds(Int(((wait + 0.015) * 1000).rounded()))
     }
 
     private func updateTime() {
@@ -781,4 +796,10 @@ final class Model: ObservableObject {
         return true
     }
     #endif
+}
+
+/// 倒计时秒数，单独发布变化
+@MainActor
+final class Countdown: ObservableObject {
+    @Published var seconds = 0
 }

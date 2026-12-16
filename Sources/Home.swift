@@ -136,8 +136,7 @@ struct HomeView: View {
                     }
                 } else {
                     Text("下期").font(.system(size: 13)).foregroundStyle(Theme.muted)
-                    Text(String(format: "%02d:%02d", model.seconds / 60, model.seconds % 60))
-                        .font(.system(size: 18, weight: .bold)).monospacedDigit()
+                    CountdownText(countdown: model.countdown)
                 }
             }
             .padding(.horizontal, 20).frame(height: 22)
@@ -171,7 +170,7 @@ struct HomeView: View {
                             flowFill.frame(width: w).offset(x: w * (-1 + 3.8 * t))
                         }
                     } else {
-                        flowFill.frame(width: g.size.width * Double(Model.interval - model.seconds) / Double(Model.interval))
+                        CountdownFill(countdown: model.countdown, width: g.size.width)
                     }
                 }
                 .clipShape(Capsule())
@@ -181,9 +180,7 @@ struct HomeView: View {
         .padding(.top, 18).padding(.bottom, 16)
     }
 
-    private var flowFill: some View {
-        Capsule().fill(LinearGradient(colors: [Color(0x6ea8ff, 0x6ea8ff), Theme.blue], startPoint: .leading, endPoint: .trailing))
-    }
+    private var flowFill: some View { FlowFill() }
 
     private var records: some View {
         LazyVStack(spacing: 0) {
@@ -231,6 +228,45 @@ struct HomeView: View {
             sum().frame(width: 46)
             form().frame(width: 40, alignment: .trailing)
         }
+    }
+}
+
+struct FlowFill: View {
+    var body: some View {
+        Capsule().fill(LinearGradient(colors: [Color(0x6ea8ff, 0x6ea8ff), Theme.blue], startPoint: .leading, endPoint: .trailing))
+    }
+}
+
+/// 只有这两个小视图订阅倒计时：每秒跳动时不会让整个首页和其它页面重算
+struct CountdownText: View {
+    @ObservedObject var countdown: Countdown
+    var body: some View {
+        Text(String(format: "%02d:%02d", countdown.seconds / 60, countdown.seconds % 60))
+            .font(.system(size: 18, weight: .bold)).monospacedDigit()
+    }
+}
+
+/// 进度条跟着真实时间匀速往前走，不再一秒一跳：每次跳秒后，用 1 秒匀速走到下一秒的位置；
+/// 换期等大跳变直接到位
+struct CountdownFill: View {
+    @ObservedObject var countdown: Countdown
+    let width: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown: Int?
+    var body: some View {
+        let seconds = shown ?? countdown.seconds
+        FlowFill()
+            .frame(width: width * Double(Model.interval - seconds) / Double(Model.interval))
+            .onChange(of: countdown.seconds, initial: true) { old, new in
+                if !reduceMotion && old - new == 1 && shown != nil && new > 0 {
+                    // 上一段动画的终点就是当前秒，接着匀速走向下一秒，速度不断档
+                    withAnimation(.linear(duration: 1)) { shown = new - 1 }
+                } else {
+                    var still = Transaction()
+                    still.disablesAnimations = true
+                    withTransaction(still) { shown = new }
+                }
+            }
     }
 }
 

@@ -47,7 +47,8 @@ struct BottomPanel<Content: View>: View {
                 .gesture(DragGesture(coordinateSpace: .global)
                     .updating($pull) { value, offset, _ in offset = max(0, value.translation.height) }
                     .onEnded { v in
-                        if v.translation.height > 90 { model.close() }
+                        // 拖过 90 点，或者往下快速一甩，都关闭（和系统面板一样）
+                        if v.translation.height > 90 || (v.translation.height > 24 && v.velocity.height > 700) { model.close() }
                     })
                 .accessibilityElement(children: .ignore)
                 .accessibilityIdentifier("panel-grip")
