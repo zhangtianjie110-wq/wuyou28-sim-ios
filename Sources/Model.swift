@@ -745,7 +745,9 @@ final class Model {
         }
     }
 
-    @ObservationIgnored private var authenticating = false
+    @ObservationIgnored private var authenticating = false { didSet { if signingIn != authenticating { signingIn = authenticating } } }
+    /// 登录、注册时校验密码要半秒到一秒，按钮上显示转圈
+    private(set) var signingIn = false
     private var accounts: [String: String] {
         get { load("accounts", [:]) }
         set { save("accounts", newValue) }
