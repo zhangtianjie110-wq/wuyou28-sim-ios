@@ -68,15 +68,21 @@ struct Ball: View {
 struct BigButton: View {
     let title: String
     var height: CGFloat = 54
+    var busy: String? = nil             // 正在处理时显示的文字，按钮里会转一个白色小圈
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Text(title).font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+            HStack(spacing: 8) {
+                if busy != nil { ProgressView().tint(.white) }
+                Text(busy ?? title)
+            }
+            .font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
                 .frame(maxWidth: .infinity).frame(height: height)
                 .background(Theme.blueFill, in: Capsule())
                 .overlay(Capsule().strokeBorder(.white.opacity(0.35), lineWidth: 1))
                 .shadow(color: Color(0x0a5fe0, 0x0a5fe0, alpha: 0.24), radius: 9, y: 8)
         }.buttonStyle(PressStyle())
+        .allowsHitTesting(busy == nil)
     }
 }
 
