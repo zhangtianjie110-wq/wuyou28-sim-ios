@@ -29,7 +29,7 @@ struct Days {
 }
 
 struct DayGrid: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     let days: [Date?]
     let height: CGFloat
     var picked = Date()
@@ -65,7 +65,7 @@ struct DayGrid: View {
 }
 
 struct SimView: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     let bottomSpace: CGFloat
     @State private var asking: Int?
 
@@ -238,7 +238,7 @@ struct SimView: View {
 
 /// 开始模拟 / 修改模拟
 struct SimPanel: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     @State private var editing: SimTask?
     private static let presets: [Decimal] = [0.5, 1, 2, 5]
     @State private var stake: Decimal
@@ -328,7 +328,7 @@ struct SimPanel: View {
 }
 
 struct CalendarPanel: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     @State private var picked = Date()
     var body: some View {
         let month = Days.calendar.component(.month, from: Date())

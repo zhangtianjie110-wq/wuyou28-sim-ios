@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct AnalysisView: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     let bottomSpace: CGFloat
     var body: some View {
         let s = model.stats(model.picked)

@@ -9,7 +9,8 @@ def fixture(root):
     def read(name):
         return (root / 'Sources' / name).read_text(encoding='utf8')
 
-    model = read('Model.swift')
+    # 这里拼的是普通类，去掉只对 @Observable 有意义的标注
+    model = read('Model.swift').replace('@ObservationIgnored ', '')
     types = model[model.index('struct Draw:'):model.index('enum Sheet:')]
     conditions = read('Conditions.swift')
     logic = conditions[conditions.index('struct Condition:'):conditions.index('struct ConditionsView:')]

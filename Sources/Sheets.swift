@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct SheetLayer: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     var body: some View {
         ZStack {
             Color.clear.allowsHitTesting(false)
@@ -21,9 +21,9 @@ struct SheetLayer: View {
     @ViewBuilder private func bottom(_ sheet: Sheet) -> some View {
         switch sheet {
         case .period:
-            CounterPanel(title: "显示期数", unit: "期", options: [10, 20, 50, 100], value: $model.period, done: model.close)
+            CounterPanel(title: "显示期数", unit: "期", options: [10, 20, 50, 100], value: Bindable(model).period, done: model.close)
         case .count:
-            CounterPanel(title: "显示次数", unit: "次", options: [100, 200, 500, 1000, 0], value: $model.count, done: model.close)
+            CounterPanel(title: "显示次数", unit: "次", options: [100, 200, 500, 1000, 0], value: Bindable(model).count, done: model.close)
         case .keypad: Keypad(draft: model.picked, current: min(model.slot, model.segment - 1), close: model.close)
         case .filter: FilterPanel(draft: model.filter ?? CondFilter())      // 打开时恢复上次确认的设置
         case .simNew: SimPanel(editing: nil)
@@ -35,7 +35,7 @@ struct SheetLayer: View {
 
 /// 从底部弹出的面板
 struct BottomPanel<Content: View>: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     var title: String?
     @ViewBuilder var content: () -> Content
     @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.25))) private var pull: CGFloat = 0
@@ -115,7 +115,7 @@ struct CounterPanel: View {
 }
 
 struct Keypad: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     @State var draft: [Int]
     @State var current: Int
     let close: () -> Void

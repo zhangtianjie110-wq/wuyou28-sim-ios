@@ -155,7 +155,7 @@ extension Model {
 }
 
 struct ConditionsView: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     let bottomSpace: CGFloat
     @FocusState private var typing: Bool
 
@@ -201,7 +201,7 @@ struct ConditionsView: View {
     private var search: some View {
         HStack(spacing: 8) {
             Icon("ic-search", 18).foregroundStyle(Theme.muted)
-            TextField("搜索条件编号，如 0315", text: $model.condQuery)
+            TextField("搜索条件编号，如 0315", text: Bindable(model).condQuery)
                 .font(.system(size: 15)).keyboardType(.numberPad).focused($typing)
                 .onChange(of: model.condQuery) { _, q in
                     let clean = String(q.filter { !$0.isWhitespace }.prefix(6))
