@@ -47,7 +47,8 @@ struct BottomPanel<Content: View>: View {
                 .gesture(DragGesture(coordinateSpace: .global)
                     .updating($pull) { value, offset, _ in offset = max(0, value.translation.height) }
                     .onEnded { v in
-                        if v.translation.height > 90 { model.close() }
+                        // 拖过 90 点，或者往下快速一甩，都关闭（和系统面板一样）
+                        if v.translation.height > 90 || (v.translation.height > 24 && v.velocity.height > 700) { model.close() }
                     })
                 .accessibilityElement(children: .ignore)
                 .accessibilityIdentifier("panel-grip")
@@ -96,7 +97,7 @@ struct CounterPanel: View {
         let shape = RoundedRectangle(cornerRadius: 28, style: .continuous)
         return Button {
             withAnimation(.spring(duration: 0.25)) { value = n }
-            UISelectionFeedbackGenerator().selectionChanged()
+            Haptics.selection()
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(n == 0 ? "全部" : "\(n)").font(.system(size: n == 0 ? 24 : 38, weight: .bold)).monospacedDigit()
@@ -144,7 +145,7 @@ struct Keypad: View {
                     Button {
                         draft[current] = n
                         if current < draft.count - 1 { current += 1 }
-                        UISelectionFeedbackGenerator().selectionChanged()
+                        Haptics.selection()
                     } label: {
                         Text(String(format: "%02d", n)).font(.system(size: 15, weight: .bold)).monospacedDigit()
                             .foregroundStyle(draft[current] == n ? Color.white : Theme.blue)

@@ -68,15 +68,21 @@ struct Ball: View {
 struct BigButton: View {
     let title: String
     var height: CGFloat = 54
+    var busy: String? = nil             // 正在处理时显示的文字，按钮里会转一个白色小圈
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Text(title).font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+            HStack(spacing: 8) {
+                if busy != nil { ProgressView().tint(.white) }
+                Text(busy ?? title)
+            }
+            .font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
                 .frame(maxWidth: .infinity).frame(height: height)
                 .background(Theme.blueFill, in: Capsule())
                 .overlay(Capsule().strokeBorder(.white.opacity(0.35), lineWidth: 1))
                 .shadow(color: Color(0x0a5fe0, 0x0a5fe0, alpha: 0.24), radius: 9, y: 8)
         }.buttonStyle(PressStyle())
+        .allowsHitTesting(busy == nil)
     }
 }
 
@@ -84,7 +90,22 @@ struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label.scaleEffect(configuration.isPressed ? 0.96 : 1)
             .animation(.spring(duration: 0.25), value: configuration.isPressed)
+            // 手指一按下就唤醒震动马达，松手时的反馈不会慢半拍
+            .onChange(of: configuration.isPressed) { _, pressed in if pressed { Haptics.prepare() } }
     }
+}
+
+/// 震动反馈：复用同一组发生器，每次用完立刻 prepare 下一次，避免第一下延迟
+@MainActor
+enum Haptics {
+    private static let selectionGenerator = UISelectionFeedbackGenerator()
+    private static let lightGenerator = UIImpactFeedbackGenerator(style: .light)
+    private static let notificationGenerator = UINotificationFeedbackGenerator()
+
+    static func selection() { selectionGenerator.selectionChanged(); selectionGenerator.prepare() }
+    static func light() { lightGenerator.impactOccurred(); lightGenerator.prepare() }
+    static func success() { notificationGenerator.notificationOccurred(.success); notificationGenerator.prepare() }
+    static func prepare() { selectionGenerator.prepare(); lightGenerator.prepare() }
 }
 
 struct PillLabel: View {
@@ -171,7 +192,7 @@ struct SegmentBar: View {
                 let on = selected == i
                 Button {
                     withAnimation(.spring(duration: 0.3)) { pick(i) }
-                    UISelectionFeedbackGenerator().selectionChanged()
+                    Haptics.selection()
                 } label: {
                     Text(items[i])
                         .font(.system(size: fontSize, weight: on ? .bold : .regular))

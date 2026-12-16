@@ -2,10 +2,13 @@ import SwiftUI
 
 /// 启动动画：图标上采下来的小方点从四处聚成图标，再出现名字。每次冷启动放一次，点一下跳过
 struct SplashView: View {
+    /// 首页数据已经能显示（或者不需要数据，比如登录页）
+    var ready = true
     let done: () -> Void
     @Environment(\.colorScheme) private var scheme
     @State private var start = Date()
     @State private var dots: [Dot] = []
+    @State private var formed = false
 
     private struct Dot { let x: CGFloat; let y: CGFloat; let color: Color }
     private let side: CGFloat = 180
@@ -27,9 +30,15 @@ struct SplashView: View {
         .task {
             dots = sample()
             start = Date()
-            try? await Task.sleep(for: .milliseconds(2350))
-            done()
+            // 图标聚好（1.8 秒）后，数据一就绪就进；数据慢的话最多还是播满 2.35 秒
+            try? await Task.sleep(for: .milliseconds(1800))
+            guard !Task.isCancelled else { return }
+            formed = true
+            if ready { return done() }
+            try? await Task.sleep(for: .milliseconds(550))
+            if !Task.isCancelled { done() }
         }
+        .onChange(of: ready) { _, now in if now && formed { done() } }
     }
 
     /// 把图标缩成 36×36，每格取一个颜色（圆角外面的不要）
