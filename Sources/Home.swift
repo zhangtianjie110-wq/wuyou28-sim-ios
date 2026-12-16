@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct HomeView: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     @Environment(\.colorScheme) private var scheme
     var body: some View {
         VStack(spacing: 12) {
