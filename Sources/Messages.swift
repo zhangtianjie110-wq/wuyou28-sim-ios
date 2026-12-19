@@ -4,6 +4,10 @@ struct MessagesView: View {
     @EnvironmentObject private var model: Model
     @State private var kind = 0
     @State private var opened: UUID?
+    // 正在被手指拖着的那一条；手势结束或被滚动打断都会自动复位
+    @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.3)))
+    private var dragging: Drag?
+    private struct Drag { let id: UUID; let dx: CGFloat }
 
     var body: some View {
         let calendar = Calendar.current
@@ -52,10 +56,19 @@ struct MessagesView: View {
         }
     }
 
+    /// 拖过头时像系统一样有阻尼
+    private func rubber(_ x: CGFloat) -> CGFloat {
+        if x > 0 { return x * 0.3 }
+        if x < -88 { return -88 + (x + 88) * 0.3 }
+        return x
+    }
+
     private func row(_ m: Message) -> some View {
         let open = opened == m.id
+        let base: CGFloat = open ? -88 : 0
+        let live = dragging?.id == m.id ? rubber(base + (dragging?.dx ?? 0)) : base
         return ZStack(alignment: .trailing) {
-            if open {
+            if open || live < 0 {
                 Button {
                     opened = nil
                     model.messages.removeAll { $0.id == m.id }
@@ -65,6 +78,7 @@ struct MessagesView: View {
                         .foregroundStyle(.white).frame(width: 80, height: 78)
                         .background(Color(0xe5484d, 0xe5484d), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
                 }.buttonStyle(.plain).zIndex(1)
+                .opacity(dragging?.id == m.id ? min(1, Double(-live / 88)) : 1)
             }
             HStack(spacing: 12) {
                 if let code = m.code {
@@ -89,11 +103,21 @@ struct MessagesView: View {
                 if opened != nil { withAnimation { opened = nil }; return }
                 if let i = model.messages.firstIndex(where: { $0.id == m.id }) { model.messages[i].unread = false }
             }
-            .simultaneousGesture(DragGesture(minimumDistance: 20, coordinateSpace: .global).onEnded { g in
-                guard g.startLocation.x >= SwipeBack.edge, abs(g.translation.width) > abs(g.translation.height) else { return }
-                withAnimation(.easeOut(duration: 0.25)) { opened = g.translation.width < -30 ? m.id : nil }
-            })
-            .offset(x: open ? -88 : 0)
+            // 左滑删除：手指拖到哪，消息就跟到哪；松手按速度和位置决定弹开还是收回
+            .simultaneousGesture(DragGesture(minimumDistance: 20, coordinateSpace: .global)
+                .updating($dragging) { g, state, _ in
+                    guard g.startLocation.x >= SwipeBack.edge else { return }
+                    if state?.id != m.id {
+                        guard abs(g.translation.width) > abs(g.translation.height) else { return }
+                    }
+                    state = Drag(id: m.id, dx: g.translation.width)
+                }
+                .onEnded { g in
+                    guard g.startLocation.x >= SwipeBack.edge, abs(g.translation.width) > abs(g.translation.height) else { return }
+                    let end = base + g.predictedEndTranslation.width
+                    withAnimation(.spring(duration: 0.3)) { opened = end < -44 ? m.id : nil }
+                })
+            .offset(x: live)
         }
     }
 }

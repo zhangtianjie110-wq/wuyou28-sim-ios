@@ -28,6 +28,9 @@ final class LocalProfile {
         return Simulation(tasks: tasks ?? fallback.tasks, ledger: ledger ?? fallback.ledger)
     }
 
+    /// 本地模拟数据损坏、拒绝覆盖时为 false
+    var simulationWritable: Bool { !simulationUnavailable }
+
     func saveSimulation(_ value: Simulation) -> Bool {
         !simulationUnavailable && save("simulationV1", value)
     }
