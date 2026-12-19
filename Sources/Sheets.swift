@@ -20,15 +20,14 @@ struct SheetLayer: View {
 
     @ViewBuilder private func bottom(_ sheet: Sheet) -> some View {
         switch sheet {
-        case .period:
-            CounterPanel(title: "显示期数", unit: "期", options: [10, 20, 50, 100], value: Bindable(model).period, done: model.close)
         case .count:
             CounterPanel(title: "显示次数", unit: "次", options: [100, 200, 500, 1000, 0], value: Bindable(model).count, done: model.close)
         case .keypad: Keypad(draft: model.picked, current: min(model.slot, model.segment - 1), close: model.close)
         case .filter: FilterPanel(draft: model.filter ?? CondFilter())      // 打开时恢复上次确认的设置
-        case .simNew: SimPanel(editing: nil)
-        case .simEdit: SimPanel(editing: model.task)
-        case .calendar: CalendarPanel()
+        case .records:
+            CounterPanel(title: "出现记录条数", unit: "次", options: [10, 20, 30, 50, 100], value: Bindable(model).records, done: model.close)
+        case .record:
+            if let record = model.record { RecordPanel(occurrence: record) }
         }
     }
 }

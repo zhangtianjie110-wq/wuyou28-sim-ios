@@ -58,6 +58,7 @@ struct Ball: View {
                 Circle().strokeBorder(Theme.white, lineWidth: 1)
             }
             Text(text).font(.system(size: font > 0 ? font : size * 0.42, weight: .bold)).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 2)
                 .foregroundStyle(hot ? Color.white : Theme.blue)
         }
         .frame(width: size, height: size)
@@ -265,3 +266,39 @@ extension View {
     func swipeBack(_ action: @escaping () -> Void) -> some View { modifier(SwipeBack(action: action)) }
 }
 
+
+/// 四档颜色：100% 以内白、100–200% 蓝、200–300% 橙、300% 以上红（百分比 = 遗漏或间隔 ÷ 赔率）
+enum Tier {
+    static func of(_ percent: Int) -> Int { percent >= 300 ? 3 : percent >= 200 ? 2 : percent >= 100 ? 1 : 0 }
+    static func color(_ percent: Int) -> Color { text[of(percent)] }
+    static let text = [Theme.ink, Theme.blue, Color(0xf08a00, 0xffb34d), Color(0xe5362c, 0xff7a72)]
+    static let fills: [[Color]] = [[], [Color(0x2f80f5, 0x2f80f5), Color(0x0a5fe0, 0x0a5fe0)],
+                                   [Color(0xffa733, 0xffa733), Color(0xf08a00, 0xf08a00)],
+                                   [Color(0xf2635b, 0xf2635b), Color(0xe5362c, 0xe5362c)]]
+    static let glow = [Color.black.opacity(0.13), Color(0x0a5fe0, 0x0a5fe0, alpha: 0.28),
+                       Color(0xf08a00, 0xf08a00, alpha: 0.30), Color(0xe5362c, 0xe5362c, alpha: 0.30)]
+}
+
+/// 按档位上色的号码球；第 0 档就是白球
+struct TierBall: View {
+    let text: String
+    var size: CGFloat = 38
+    let tier: Int
+    var font: CGFloat = 0
+    var body: some View {
+        if tier == 0 {
+            Ball(text: text, size: size, font: font)
+        } else {
+            ZStack {
+                Circle().fill(LinearGradient(colors: Tier.fills[tier], startPoint: .top, endPoint: .bottom))
+                Circle().fill(RadialGradient(colors: [.white.opacity(0.55), .white.opacity(0)], center: UnitPoint(x: 0.32, y: 0.22), startRadius: 0, endRadius: size * 0.36))
+                Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1)
+                Text(text).font(.system(size: font > 0 ? font : size * 0.42, weight: .bold)).monospacedDigit()
+                    .lineLimit(1).minimumScaleFactor(0.6).padding(.horizontal, 2)
+                    .foregroundStyle(.white)
+            }
+            .frame(width: size, height: size)
+            .shadow(color: Tier.glow[tier], radius: size / 6, y: size / 9)
+        }
+    }
+}

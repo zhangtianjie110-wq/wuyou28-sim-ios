@@ -118,6 +118,17 @@ actor LiveFeed {
         return result
     }
 
+    /// 收藏的尾数条件（a × 10 + b → 收藏时的期数）在 cursor 之后、end 之前开出的期
+    func tailMatches(after cursor: Int, through end: Int, tails: [Int: Int]) -> [(Int, Int)] {
+        guard cursor > 0, cursor < end, end <= index.sums.count, !tails.isEmpty else { return [] }
+        var result: [(Int, Int)] = []
+        for issue in stride(from: end, to: max(cursor, 1), by: -1) {
+            let tail = Int(index.sums[issue - 2]) % 10 * 10 + Int(index.sums[issue - 1]) % 10
+            if let start = tails[tail], issue > start { result.append((issue, tail)) }
+        }
+        return result
+    }
+
     func refresh(verifyRecent: Bool) async throws -> FeedUpdate {
         refreshGeneration += 1
         let generation = refreshGeneration

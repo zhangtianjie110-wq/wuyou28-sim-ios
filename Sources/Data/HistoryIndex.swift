@@ -75,6 +75,37 @@ struct HistoryIndex {
                      maximum: entry.maximum, gaps: gaps)
     }
 
+    /// 第 issue 期（从 1 数起）的和值
+    func sum(at issue: Int) -> Int? { sums.indices.contains(issue - 1) ? Int(sums[issue - 1]) : nil }
+
+    /// 尾数条件：上一期和值个位是 a、这一期个位是 b（a == b 就是连开），理论间隔 100 期
+    func tailStats(_ a: Int, _ b: Int) -> Stats {
+        var entry = Hits()
+        if sums.count >= 2 {
+            for i in 1..<sums.count where Int(sums[i - 1]) % 10 == a && Int(sums[i]) % 10 == b { entry.record(i + 1) }
+        }
+        let current = sums.count - entry.last
+        return Stats(current: current, average: entry.average, count: entry.count, odds: "100",
+                     maximum: entry.maximum, gaps: entry.intervals.map { Int($0) } + [current])
+    }
+
+    /// 100 个尾数条件一次算完（下标 = a × 10 + b）
+    func tailSummaries() -> [Summary] {
+        var count = Array(repeating: 0, count: 100), first = count, last = count
+        if sums.count >= 2 {
+            for i in 1..<sums.count {
+                let k = Int(sums[i - 1] % 10) * 10 + Int(sums[i] % 10)
+                if count[k] == 0 { first[k] = i + 1 }
+                last[k] = i + 1
+                count[k] += 1
+            }
+        }
+        return (0..<100).map { k in
+            let mean = count[k] > 1 ? Double(last[k] - first[k]) / Double(count[k] - 1) : 0
+            return Summary(current: sums.count - last[k], average: max(1, Int(mean.rounded())), count: count[k], odds: "100", mean: mean)
+        }
+    }
+
     func misses() -> [MissItem] {
         (0..<28).map { number in
             let entry =  buckets[number]

@@ -77,6 +77,14 @@ final class Interactions: XCTestCase {
         }
     }
 
+    @MainActor func testHomeMissOpensAnalysis() {
+        let app = launch("home")
+        let ball = app.buttons["miss-13"]
+        XCTAssertTrue(ball.waitForExistence(timeout: 8))
+        ball.tap()
+        XCTAssertTrue(app.staticTexts["分析"].firstMatch.waitForExistence(timeout: 3))
+    }
+
     @MainActor func testMessageDeleteAndRead() {
         let app = launch("msg")
         let row = app.staticTexts["0315 收藏开奖"]
@@ -96,7 +104,7 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(app.staticTexts["已查看"].waitForExistence(timeout: 3))
     }
 
-    @MainActor func testFavoriteToggleAndSimulationPanel() {
+    @MainActor func testFavoriteToggleAndRecordPanel() {
         let app = launch("ana")
         let title = app.staticTexts["分析"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 5))
@@ -106,25 +114,10 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(app.staticTexts["已取消收藏"].waitForExistence(timeout: 2))
         star.tap()
         XCTAssertTrue(app.staticTexts["已收藏组合 07 07 07"].waitForExistence(timeout: 2))
-        app.buttons["开始模拟"].tap()
-        XCTAssertTrue(app.staticTexts["开始模拟"].waitForExistence(timeout: 3))
-    }
-
-    @MainActor func testSimulationEditRejectsCompletedRounds() {
-        let app = launch("simedit")
-        let save = app.buttons["保存"]
-        XCTAssertTrue(save.waitForExistence(timeout: 5))
-        let custom = app.buttons.matching(identifier: "其他")
-        XCTAssertEqual(custom.count, 2)
-        custom.element(boundBy: 1).tap()
-        let rounds = app.textFields["输入轮数"]
-        XCTAssertTrue(rounds.waitForExistence(timeout: 3))
-        rounds.tap()
-        rounds.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "12")
-        XCTAssertEqual(rounds.value as? String, "12")
-        save.tap()
-        XCTAssertTrue(app.staticTexts["轮数要大于 12，最多 1000"].waitForExistence(timeout: 3))
-        XCTAssertTrue(save.exists)
+        let record = app.descendants(matching: .any)["record-current"].firstMatch
+        for _ in 0..<4 where !record.isHittable { app.swipeUp() }
+        record.tap()
+        XCTAssertTrue(app.staticTexts["下一期内容"].waitForExistence(timeout: 3))
     }
 
     @MainActor func testSinglePageConditions() {
@@ -137,25 +130,26 @@ final class Interactions: XCTestCase {
         first.tap()
         XCTAssertFalse(first.isSelected)
         app.buttons["三串"].tap()
-        app.buttons["全部"].tap()
+        app.buttons["搜索"].tap()
         let search = app.textFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
         search.tap()
         search.typeText("0315")
         XCTAssertTrue(app.staticTexts["0315"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertFalse(app.staticTexts["全部条件"].exists)
     }
 
-    @MainActor func testEmptyFavoritesAndReturnToList() {
-        let app = launch("condempty")
-        let empty = app.staticTexts["还没有收藏组合"]
-        XCTAssertTrue(empty.waitForExistence(timeout: 5))
-        app.buttons["全部"].tap()
-        XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(empty.exists)
+    @MainActor func testTailConditionOpensAnalysis() {
+        let app = launch("condtail")
+        let cell = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tail-'")).firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 5))
+        cell.tap()
+        XCTAssertTrue(app.staticTexts["分析"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["尾数"].exists)
     }
 
     @MainActor func testCounterPanels() {
-        for (scene, option) in [("period", "50"), ("count", "0")] {
+        for (scene, option) in [("records", "50"), ("count", "0")] {
             let app = launch(scene)
             let tile = app.buttons["counter-" + option]
             XCTAssertTrue(tile.waitForExistence(timeout: 5))

@@ -19,7 +19,8 @@ struct HomeView: View {
         ScrollView {
             VStack(spacing: 12) {
                 hero
-                records
+                sums
+                misses
             }
             .padding(.horizontal, 16).padding(.bottom, 16)
         }
@@ -144,7 +145,7 @@ struct HomeView: View {
             GeometryReader { g in
                 HStack(spacing: 0) {
                     ForEach(0..<4, id: \.self) { i in
-                        VStack(spacing: 8) {
+                        Group {
                             if model.waitingForDraw {
                                 Ball(text: "", hot: i == 3, font: 27)
                             } else if model.rolling?.issue == last.issue {
@@ -154,12 +155,11 @@ struct HomeView: View {
                             } else {
                                 Ball(text: "\(shown[i])", hot: i == 3, font: 27)
                             }
-                            Text(i == 3 ? "和值" : "号码 \(i + 1)").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
                         }.frame(maxWidth: .infinity)
                     }
                 }
             }
-            .frame(height: 84)
+            .frame(height: 62)
             .padding(.top, 14)
             GeometryReader { g in
                 ZStack(alignment: .leading) {
@@ -176,59 +176,61 @@ struct HomeView: View {
                 }
                 .clipShape(Capsule())
             }
-            .frame(height: 6).padding(.horizontal, 20).padding(.top, 18)
+            .frame(height: 6).padding(.horizontal, 20).padding(.top, 16)
         }
         .padding(.top, 18).padding(.bottom, 16)
     }
 
     private var flowFill: some View { FlowFill() }
 
-    private var records: some View {
-        LazyVStack(spacing: 0) {
-            HStack {
-                Text("开奖记录").font(.system(size: 17, weight: .bold))
-                Spacer()
-                Button { model.open(.period) } label: {
-                    PillLabel(text: "最近 \(model.period) 期")
-                }.buttonStyle(PressStyle())
-            }.frame(height: 48)
-            row(issue: { Text("期号") }, numbers: { Text("号码") }, sum: { Text("和值") }, form: { Text("形态") })
-                .font(.system(size: 11)).foregroundStyle(Theme.muted).frame(height: 32)
-            ForEach(model.draws.prefix(model.period)) { d in
-                VStack(spacing: 0) {
-                    Theme.line.frame(height: 1)
-                    row(issue: {
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(String(d.issue)).font(.system(size: 15, weight: .bold))
-                            Text(d.time).font(.system(size: 12)).foregroundStyle(Theme.muted)
-                        }
-                    }, numbers: {
-                        HStack(spacing: 10) {
-                            ForEach(0..<3, id: \.self) { Ball(text: "\(d.digits[$0])", size: 32, font: 15) }
-                        }
-                    }, sum: {
-                        Ball(text: "\(d.sum)", size: 36, hot: true, font: 16)
-                    }, form: {
-                        Text(d.form).font(.system(size: 12)).foregroundStyle(Theme.muted)
-                    })
-                    .frame(height: 57)
+    /// 最近 20 期和值，最新一期是蓝球；点一下去分析这个和值
+    private var sums: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 10), spacing: 12) {
+            ForEach(Array(model.draws.prefix(20).enumerated()), id: \.element.id) { i, d in
+                Button {
+                    Haptics.selection()
+                    model.analyse([d.sum])
+                } label: {
+                    Ball(text: "\(d.sum)", size: 32, hot: i == 0, font: 14)
                 }
-                .monospacedDigit()
-                .modifier(Landing(active: model.landed == d.issue))
+                .buttonStyle(PressStyle())
+                .accessibilityLabel(i == 0 ? "最新一期和值 \(d.sum)" : "往前第 \(i) 期和值 \(d.sum)")
+                .modifier(Landing(active: i == 0 && model.landed == d.issue))
             }
         }
-        .padding(.horizontal, 18).padding(.vertical, 8)
-        .card(32)
+        .monospacedDigit()
+        .padding(.horizontal, 8).padding(.vertical, 18)
+        .card(30)
     }
 
-    private func row<A: View, B: View, C: View, D: View>(@ViewBuilder issue: () -> A, @ViewBuilder numbers: () -> B,
-                                                          @ViewBuilder sum: () -> C, @ViewBuilder form: () -> D) -> some View {
-        HStack(spacing: 0) {
-            issue().frame(width: 96, alignment: .leading)
-            numbers().frame(maxWidth: .infinity)
-            sum().frame(width: 46)
-            form().frame(width: 40, alignment: .trailing)
+    /// 0–27 的遗漏：百分比 = 当前遗漏 ÷ 赔率；按档位上色，点一下去分析
+    private var misses: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("遗漏").font(.system(size: 17, weight: .bold)).padding(.horizontal, 4)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 12) {
+                ForEach(model.missItems()) { x in
+                    let percent = Int((Double(x.current) / oddsValue([x.id]) * 100).rounded())
+                    let tier = Tier.of(percent)
+                    Button {
+                        Haptics.selection()
+                        model.analyse([x.id])
+                    } label: {
+                        VStack(spacing: 3) {
+                            TierBall(text: String(format: "%02d", x.id), size: 40, tier: tier, font: 15)
+                            Text("\(percent)%").font(.system(size: 11, weight: tier > 0 ? .heavy : .medium))
+                                .foregroundStyle(tier > 0 ? Tier.text[tier] : Theme.muted)
+                                .lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityIdentifier("miss-\(x.id)")
+                    .accessibilityLabel("和值 \(x.id)，遗漏 \(percent)%")
+                }
+            }
+            .monospacedDigit()
         }
+        .padding(.horizontal, 12).padding(.vertical, 14)
+        .card(30)
     }
 }
 
