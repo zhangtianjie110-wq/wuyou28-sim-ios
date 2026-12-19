@@ -122,7 +122,8 @@ struct CondFilter: Codable, Equatable {
 }
 
 enum DrawTiming {
-    static let grace: TimeInterval = 10
+    /// 倒计时到 0 后，服务器抓到结果再传到手机常要十几到几十秒，宽限太短会误报“开奖延迟”
+    static let grace: TimeInterval = 60
 
     static func deadline(previous: Date, received: Date, sameIssue: Bool, now: Date) -> Date {
         guard sameIssue, previous != .distantPast, received <= now else { return received }
@@ -289,6 +290,12 @@ final class Model {
     @ObservationIgnored private var nextPoll = Date.distantPast
     @ObservationIgnored private var nextAudit = Date.distantPast
     @ObservationIgnored private var retryDelay = 2
+    /// 首页“加载中”最多等多久（有缓存时只是补几期，没缓存要下载全部历史，给长一点）
+    private static let loadTimeout: Duration = .seconds(15)
+    private static let firstLoadTimeout: Duration = .seconds(45)
+    @ObservationIgnored private var loadWatchdog: Task<Void, Never>?
+    @ObservationIgnored private var loadTimedOut = false
+    @ObservationIgnored private var loadRetried = false
     private(set) var deadline = Date.distantPast
 
     private func openProfile(_ name: String) {
@@ -382,10 +389,12 @@ final class Model {
     }
 
     func retry() {
+        loadRetried = false
         loading = true
         offline = false
         refreshRequested = true
         pollIfNeeded()
+        armLoadWatchdog()
     }
 
     /// 第一次进首页时用系统自带的框问通知权限（iOS 只会弹这一次）
@@ -518,6 +527,9 @@ final class Model {
                 }
                 guard !draws.isEmpty else { throw URLError(.cannotParseResponse) }
                 if loading { loading = false }
+                loadWatchdog?.cancel()
+                loadTimedOut = false
+                loadRetried = false
                 if offline != (connected == false) { offline = connected == false }
                 updateTime()
                 if inboxNeedsRetry { flushMessages() }
@@ -543,11 +555,35 @@ final class Model {
                 nextPoll = Date().addingTimeInterval(Double(wait))
                 retryDelay = late ? min(15, retryDelay + 2) : 2
             } catch {
+                let timedOut = loadTimedOut
+                loadTimedOut = false
+                if timedOut && loading && !loadRetried {
+                    // 加载超时：自动再试一次，仍保持“加载中”
+                    loadRetried = true
+                    refreshRequested = true
+                    return
+                }
                 offline = true
                 loading = false
                 nextPoll = Date().addingTimeInterval(Double(retryDelay))
                 retryDelay = min(60, retryDelay * 2)
             }
+        }
+        if loading { armLoadWatchdog() }
+    }
+
+    /// “加载中”超过时限就取消这次请求，避免一直转圈；第一次超时自动重试，第二次进断网页
+    private func armLoadWatchdog() {
+        loadWatchdog?.cancel()
+        guard let request = polling else { return }
+        loadWatchdog = Task { [weak self] in
+            do { try await Task.sleep(for: Self.loadTimeout) } catch { return }
+            if self?.draws.isEmpty == true {
+                do { try await Task.sleep(for: Self.firstLoadTimeout - Self.loadTimeout) } catch { return }
+            }
+            guard let self, self.loading, self.polling == request else { return }
+            self.loadTimedOut = true
+            request.cancel()
         }
     }
 
