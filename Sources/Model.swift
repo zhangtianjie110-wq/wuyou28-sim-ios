@@ -49,6 +49,12 @@ func oddsText(_ nums: [Int]) -> String {
     let t = oddsTenths(nums)
     return t % 10 == 0 ? String(t / 10) : "\(t / 10).\(t % 10)"
 }
+/// 尾数条件 a → b 记成 a × 10 + b；收藏和消息里写成「尾37」
+func tailKey(_ tail: Int) -> String { "尾\(tail / 10)\(tail % 10)" }
+func parseTail(_ key: String) -> Int? {
+    guard key.count == 3, key.hasPrefix("尾"), let value = Int(key.dropFirst()), (0...99).contains(value) else { return nil }
+    return value
+}
 func joinCode(_ nums: [Int]) -> String { nums.map { String(format: "%02d", $0) }.joined() }
 func joinKey(_ nums: [Int]) -> String { nums.map { String(format: "%02d", $0) }.joined(separator: " ") }
 func parseKey(_ key: String) -> [Int] { key.split(separator: " ").compactMap { Int($0) } }
@@ -71,6 +77,14 @@ func money(_ value: Decimal, sign: Bool = true) -> String {
 
 struct Summary { let current: Int; let average: Int; let count: Int; let odds: String; let mean: Double }
 struct Stats { let current: Int; let average: Int; let count: Int; let odds: String; let maximum: Int; let gaps: [Int] }
+/// 分析页「出现记录」的一项：第 seq 次在 issue 期开出，距上一次 gap 期；seq 为 nil 是还没开出的当前遗漏
+struct Occurrence: Identifiable, Equatable {
+    let seq: Int?
+    let issue: Int
+    let gap: Int
+    let percent: Int
+    var id: Int { seq ?? 0 }
+}
 struct MissItem: Identifiable { let id: Int; let current: Int; let average: Int; let maximum: Int }
 
 struct SimTask: Codable, Identifiable {
@@ -135,7 +149,7 @@ enum DrawTiming {
     }
 }
 
-enum Sheet: Equatable { case period, count, keypad, filter, simNew, simEdit, calendar }
+enum Sheet: Equatable { case period, count, keypad, filter, simNew, simEdit, calendar, records, record }
 enum Screen: Equatable { case tabs, messages }
 enum Tab: Int, CaseIterable {
     case home, miss, cond, analysis, sim
@@ -186,6 +200,9 @@ final class Model {
     var segment = 3
     var numbers = [7, 7, 7]
     var slot = 2
+    var tail: Int?               // 分析页在看尾数条件（a × 10 + b）；nil = 看号码
+    var records: Int = load("records", 20) { didSet { save("records", records) } }   // 出现记录条数
+    var record: Occurrence?      // 点开的那条出现记录
     @ObservationIgnored private var profile: LocalProfile?
     @ObservationIgnored private var favoriteStarts: [String: Int] = [:]
     var starred: [String] = [] {
@@ -194,7 +211,9 @@ final class Model {
     private(set) var favoriteRevision = 0
 
     var missSel: Int?            // nil = 倍数最高的那个
-    var condKind = 0
+    var condKind = 1             // 1 二串 2 三串（0 全部、3 收藏只在内部用）
+    var condTail = false         // 条件页在「尾数」标签
+    var condSearching = false    // 条件页标题行展开成搜索框
     var condFirst: Int?
     var condQuery = ""
     var condDir: Int = load("condDir", -1) { didSet { save("condDir", condDir) } }   // -1 从高到低
@@ -274,6 +293,8 @@ final class Model {
     private(set) var historyRevision = 0
     @ObservationIgnored private var gapCache: [[Int]: Stats] = [:]
     @ObservationIgnored private var missCache: [MissItem]?
+    @ObservationIgnored private var tailCache: [Summary]?
+    @ObservationIgnored private var timeCache: (issue: Int, times: [Int: String])?
     @ObservationIgnored private var shares: [[Int]: Double] = [:]
     @ObservationIgnored private var shareFactor = 0.0
     private func clearStatistics() {
@@ -281,6 +302,7 @@ final class Model {
         gapCache.removeAll()
         shares.removeAll()
         missCache = nil
+        tailCache = nil
     }
     private var clock: Task<Void, Never>?   // 视图不读它，不会引起刷新
     @ObservationIgnored private var simClock: Task<Void, Never>?
@@ -312,7 +334,8 @@ final class Model {
         let keys = savedFavorites?.keys ?? local.read("stars", fallback: migrate ? load("starred2", [String]()) : [])
         starred = keys.filter {
             let nums = parseKey($0)
-            return (1...3).contains(nums.count) && nums.allSatisfy { (0...27).contains($0) } && joinKey(nums) == $0 && seenStars.insert($0).inserted
+            let valid = parseTail($0) != nil || ((1...3).contains(nums.count) && nums.allSatisfy { (0...27).contains($0) } && joinKey(nums) == $0)
+            return valid && seenStars.insert($0).inserted
         }
         let savedStarts = savedFavorites?.starts ?? [:]
         favoriteStarts = savedStarts.filter { seenStars.contains($0.key) && $0.value >= 0 }
@@ -352,6 +375,7 @@ final class Model {
                      digits: (0..<3).map { _ in Int.random(in: 0...9, using: &random) })
             }
             history.append(Data(draws.reversed().map { UInt8($0.sum) }))
+            if record != nil { record = occurrences(analysisStats(), limit: records).dropFirst().first }
             return
         }
         #endif
@@ -537,15 +561,25 @@ final class Model {
                     let savedFavorites = starred
                     let favorites = savedFavorites.filter { ConditionCatalog.includes(parseKey($0)) }
                     let starts = favoriteStarts
+                    var tails: [Int: Int] = [:]
+                    for key in savedFavorites { if let t = parseTail(key) { tails[t] = starts[key] ?? 0 } }
                     let latest = history.sums.count
                     while checkedIssue < latest && !inboxNeedsRetry {
-                        let end = checkedIssue == 0 || favorites.isEmpty ? latest : min(checkedIssue + 4096, latest)
+                        let end = checkedIssue == 0 || (favorites.isEmpty && tails.isEmpty) ? latest : min(checkedIssue + 4096, latest)
                         let matches = await client.matches(after: checkedIssue, through: end, favorites: favorites, starts: starts)
+                        let tailHits = await client.tailMatches(after: checkedIssue, through: end, tails: tails)
                         guard !Task.isCancelled, profile === active, savedFavorites == starred, starts == favoriteStarts else {
                             refreshRequested = true
                             break
                         }
-                        announce(matches, latest: end)
+                        var hits: [FavoriteHit] = []
+                        for (issue, nums) in matches {
+                            hits.append(FavoriteHit(issue: issue, code: joinCode(nums), text: nums.map(String.init).joined(separator: " - "), favorite: joinKey(nums)))
+                        }
+                        for (issue, t) in tailHits {
+                            hits.append(FavoriteHit(issue: issue, code: tailKey(t), text: "尾\(t / 10) 接 尾\(t % 10)", favorite: tailKey(t)))
+                        }
+                        announce(hits, latest: end)
                         if end < latest { await Task.yield() }
                     }
                 }
@@ -603,11 +637,13 @@ final class Model {
     }
 
     /// 收藏的组合开出时记一条消息
-    private func announce(_ matches: [(Int, [Int])], latest: Int) {
+    private struct FavoriteHit { let issue: Int; let code: String; let text: String; let favorite: String }
+
+    private func announce(_ matches: [FavoriteHit], latest: Int) {
         var additions: [Message] = []
-        for (issue, nums) in matches {
-            let code = joinCode(nums)
-            let detail = nums.map(String.init).joined(separator: " - ") + " · 第 \(issue) 期"
+        for hit in matches.sorted(by: { $0.issue > $1.issue }) {
+            let issue = hit.issue, code = hit.code, favorite = hit.favorite
+            let detail = hit.text + " · 第 \(issue) 期"
             additions.append(Message(code: code, title: "\(code) 收藏开奖", detail: detail))
             if issue == latest, issue == history.sums.count, canNotifyFavorite {
                 let content = UNMutableNotificationContent()
@@ -615,7 +651,7 @@ final class Model {
                 content.body = detail
                 if remindSound { content.sound = .default }
                 let request = UNNotificationRequest(identifier: "hit-\(issue)-\(code)", content: content, trigger: nil)
-                deliver(request, issue: issue, favorite: joinKey(nums))
+                deliver(request, issue: issue, favorite: favorite)
             }
         }
         checkedIssue = latest
@@ -641,7 +677,7 @@ final class Model {
     // MARK: 统计
 
     var picked: [Int] { Array(numbers.prefix(segment)) }
-    var key: String { joinKey(picked) }
+    var key: String { tail.map(tailKey) ?? joinKey(picked) }
 
     func summary(_ nums: [Int]) -> Summary { history.summary(nums) }
     /// 当前历史数据的副本（写时复制，不会真的拷贝），给后台计算用
@@ -653,6 +689,79 @@ final class Model {
         if gapCache.count >= 8 { gapCache.removeAll() }
         if result.gaps.count < 200_000 { gapCache[nums] = result }
         return result
+    }
+
+    /// 分析页正在看的那个：号码组合或尾数条件
+    func analysisStats() -> Stats {
+        guard let tail else { return stats(picked) }
+        if let result = gapCache[[-1, tail]] { return result }
+        let result = history.tailStats(tail / 10, tail % 10)
+        if gapCache.count >= 8 { gapCache.removeAll() }
+        gapCache[[-1, tail]] = result
+        return result
+    }
+
+    /// 分析页的赔率：尾数条件按 100 算
+    var analysisOdds: Double { tail == nil ? oddsValue(picked) : 100 }
+
+    /// 100 个尾数条件（下标 = a × 10 + b）
+    func tailItems() -> [Summary] {
+        if let tailCache { return tailCache }
+        let result = history.tailSummaries()
+        tailCache = result
+        return result
+    }
+
+    /// 出现记录：当前遗漏排第一，后面是最近 limit 次开出，按百分比（间隔 ÷ 赔率）从高到低
+    func occurrences(_ s: Stats, limit: Int) -> [Occurrence] {
+        let odds = analysisOdds
+        func percent(_ gap: Int) -> Int { Int((Double(gap) / odds * 100).rounded()) }
+        var list = [Occurrence(seq: nil, issue: history.sums.count, gap: s.current, percent: percent(s.current))]
+        var issue = history.sums.count - s.current
+        var seq = s.count
+        while seq >= 2 && list.count <= limit {
+            let gap = s.gaps[seq - 2]
+            list.append(Occurrence(seq: seq, issue: issue, gap: gap, percent: percent(gap)))
+            issue -= gap
+            seq -= 1
+        }
+        return [list[0]] + list.dropFirst().sorted { $0.percent != $1.percent ? $0.percent > $1.percent : $0.issue > $1.issue }
+    }
+
+    var latestIssue: Int { history.sums.count }
+    func sum(at issue: Int) -> Int? { history.sum(at: issue) }
+
+    /// 最近 100 期里的那一期（有三个号码和开奖时间）
+    func draw(at issue: Int) -> Draw? {
+        guard let newest = draws.first?.issue else { return nil }
+        let i = newest - issue
+        return draws.indices.contains(i) && draws[i].issue == issue ? draws[i] : nil
+    }
+
+    /// 开奖时间「2026/12/16 09:14」。服务器只给最近 100 期的时分，日期从最新一期往回推；更早的期没有时间
+    func drawTime(_ issue: Int) -> String? {
+        guard let newest = draws.first else { return nil }
+        if timeCache?.issue != newest.issue {
+            let calendar = Calendar.current
+            let now = Date()
+            let today = calendar.startOfDay(for: now)
+            let minutes = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
+            let format = DateFormatter()
+            format.locale = Locale(identifier: "en_US_POSIX")
+            format.dateFormat = "yyyy/MM/dd"
+            var day = newest.minutes > minutes + 30 ? -1 : 0
+            var previous = newest.minutes
+            var times: [Int: String] = [:]
+            for draw in draws {
+                if draw.minutes > previous { day -= 1 }
+                previous = draw.minutes
+                if let date = calendar.date(byAdding: .day, value: day, to: today) {
+                    times[draw.issue] = format.string(from: date) + " " + draw.time
+                }
+            }
+            timeCache = (newest.issue, times)
+        }
+        return timeCache?.times[issue]
     }
 
     func lastGap(_ nums: [Int]) -> Int { history.previous(nums) ?? 0 }
@@ -677,9 +786,16 @@ final class Model {
 
     /// 带着这组号码去分析页
     func analyse(_ nums: [Int]) {
+        tail = nil
         for (i, n) in nums.enumerated() { numbers[i] = n }
         segment = nums.count
         slot = nums.count - 1
+        go(tab: .analysis)
+    }
+
+    /// 带着尾数条件 a → b 去分析页
+    func analyseTail(_ value: Int) {
+        tail = value
         go(tab: .analysis)
     }
 
@@ -695,7 +811,7 @@ final class Model {
     // MARK: 收藏
 
     func toggleStar(_ nums: [Int]? = nil) {
-        let key = joinKey(nums ?? picked)
+        let key = nums.map(joinKey) ?? self.key
         let removing = starred.contains(key)
         var updated = starred
         var starts = favoriteStarts
@@ -863,9 +979,12 @@ final class Model {
                                    "simtask": .sim, "simnew": .sim, "simedit": .sim, "calendar": .sim]
         if let t = tabs[name] { tab = t }
         if name == "cond3" { tab = .cond; condKind = 2 }
-        if name == "condfav" || name == "condempty" { tab = .cond; condKind = 3 }
-        if name == "condsearch" { tab = .cond; condQuery = "0315" }
-        count = 100; period = 20; filter = nil; condDir = -1
+        if name == "condtail" { tab = .cond; condTail = true }
+        if name == "condsearch" { tab = .cond; condSearching = true; condQuery = "0315" }
+        if name == "anatail" { tab = .analysis; tail = 37 }
+        if name == "record" { tab = .analysis; record = Occurrence(seq: nil, issue: 100, gap: 3, percent: 0); sheet = .record }
+        if name == "records" { tab = .analysis; sheet = .records }
+        count = 100; period = 20; records = 20; filter = nil; condDir = -1
         offline = name == "offline"
         loading = name == "loading"
         late = name == "late"
@@ -879,7 +998,7 @@ final class Model {
         let sheets: [String: Sheet] = ["period": .period, "count": .count, "keypad": .keypad, "filter": .filter,
                                        "simnew": .simNew, "simedit": .simEdit, "calendar": .calendar]
         if let s = sheets[name] { sheet = s }
-        starred = name == "sim" || name == "condempty" ? [] : ["03 15", "04 07", "07 07 07"]
+        starred = name == "sim" ? [] : ["03 15", "04 07", "07 07 07"]
         simulation.tasks = ["simtask", "simedit"].contains(name) ? [SimTask(id: 1, nums: [7, 14, 21], done: 12, total: 50, stake: 0.5, profit: -6)] : []
         selectedTask = 1
         return true
