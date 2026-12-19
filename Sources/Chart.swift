@@ -1,9 +1,14 @@
 import SwiftUI
 
-/// 分析页柱状图：长按（或慢慢拖）后左右滑动查看，跟着手指出气泡；快划滚动看更早的；轻点看那一次
+/// 分析页柱状图：长按（或慢慢拖）后左右滑动查看，跟着手指出白卡（时间、次数、间隔、倍数）；
+/// 松手 1.5 秒后白卡淡出；快划滚动看更早的；轻点看那一次
 struct GapChart: View {
     let stats: Stats
     let shown: Int
+    let latest: Int                     // 最新一期的期号，用来推出每一次开出在哪一期
+    let time: (Int) -> String?          // 期号 → 开奖时间；服务器只给最近 100 期，更早的显示期号
+    @State private var hide: Task<Void, Never>?
+    @State private var fading = false
 
     @Environment(\.colorScheme) private var scheme
     @State private var back: CGFloat = 0            // 从最右端（当前）往回滚了多远
@@ -50,9 +55,11 @@ struct GapChart: View {
     private let data: [Int]
     private let peak: Int
 
-    init(stats: Stats, shown: Int) {
+    init(stats: Stats, shown: Int, latest: Int, time: @escaping (Int) -> String?) {
         self.stats = stats
         self.shown = shown
+        self.latest = latest
+        self.time = time
         data = Array(stats.gaps.suffix(shown + 1))
         peak = data.max() ?? 1
     }
@@ -93,14 +100,18 @@ struct GapChart: View {
             TimelineView(.animation(paused: glide == nil && drift == nil)) { timeline in
                 let now = current(p, at: timeline.date)
                 let pick = drift != nil ? touch.map { p.index($0.x - left, p.maxOffset - now) } ?? selected : selected
-                Canvas { ctx, size in draw(&ctx, size, p, back: now, selected: pick) }
+                ZStack {
+                    Canvas { ctx, size in draw(&ctx, size, p, back: now, selected: pick) }
+                    Canvas { ctx, size in card(&ctx, p, back: now, selected: pick) }
+                        .opacity(fading ? 0 : 1)
+                }
             }
                 .contentShape(Rectangle())
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { changed($0, p) }
                     .onEnded { ended($0, p) })
         }
-        .onDisappear { hold?.cancel(); stopGlide(); drift = nil; touch = nil }
+        .onDisappear { hold?.cancel(); hide?.cancel(); stopGlide(); drift = nil; touch = nil }
     }
 
     // MARK: 手势
@@ -108,6 +119,8 @@ struct GapChart: View {
     private func changed(_ value: DragGesture.Value, _ p: Plot) {
         if touch?.origin != value.startLocation {
             stopGlide()
+            hide?.cancel(); hide = nil
+            fading = false
             touch = Touch(origin: value.startLocation, start: value.time, back: clamp(back, p), x: value.location.x)
             hold?.cancel()
             hold = Task { @MainActor in
@@ -138,7 +151,7 @@ struct GapChart: View {
 
     private func ended(_ value: DragGesture.Value, _ p: Plot) {
         hold?.cancel(); stopDrift(p)
-        defer { touch = nil }
+        defer { touch = nil; fadeLater() }
         guard let t = touch else { return }
         switch t.kind {
         case nil:                                   // 轻点
@@ -161,6 +174,21 @@ struct GapChart: View {
             }
         case .scrub:
             break                                   // 松手后气泡留着
+        }
+    }
+
+    /// 松手 1.5 秒后白卡淡出（0.3 秒），然后取消选中
+    private func fadeLater() {
+        hide?.cancel()
+        guard selected != nil else { return }
+        hide = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1500))
+            if Task.isCancelled { return }
+            withAnimation(.easeOut(duration: 0.3)) { fading = true }
+            try? await Task.sleep(for: .milliseconds(300))
+            if Task.isCancelled { return }
+            selected = nil
+            fading = false
         }
     }
 
@@ -238,32 +266,6 @@ struct GapChart: View {
             }
         }
 
-        if let i = selected, i < n {
-            let x = p.x(i, off)
-            if x > -p.step && x < p.width + p.step {
-                var guide = Path()
-                guide.move(to: CGPoint(x: x, y: top - 4)); guide.addLine(to: CGPoint(x: x, y: p.height - 4))
-                bars.stroke(guide, with: .color(Theme.blue.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-                let v = p.data[i]
-                var ratio = String(format: "%.2f", Double(v) / p.average)
-                while ratio.hasSuffix("0") { ratio.removeLast() }
-                if ratio.hasSuffix(".") { ratio.removeLast() }
-                let a = bars.resolve(text(name(i) + (i == n - 1 ? "（未出）" : ""), 11, .semibold, Theme.muted))
-                let b = bars.resolve(text("\(v) 期 · \(ratio) 倍", 13, .heavy, Theme.blue))
-                let room = CGSize(width: 400, height: 40)
-                let w = max(a.measure(in: room).width, b.measure(in: room).width) + 20
-                let bx = max(2, min(p.width - w - 2, x - w / 2))
-                let box = Path(roundedRect: CGRect(x: bx, y: 2, width: w, height: 38), cornerRadius: 12)
-                let fill = scheme == .dark ? Color(0x2a2c33, 0x2a2c33) : Color.white
-                bars.drawLayer { layer in
-                    layer.addFilter(.shadow(color: .black.opacity(0.25), radius: 5, x: 0, y: 4))
-                    layer.fill(box, with: .color(fill))
-                }
-                bars.draw(a, at: CGPoint(x: bx + w / 2, y: 13))
-                bars.draw(b, at: CGPoint(x: bx + w / 2, y: 28))
-            }
-        }
-
         let fa = max(0, min(n - 1, Int(((off - 5) / p.step).rounded(.up))))
         let fb = max(0, min(n - 1, Int(((off + p.width - 5 - p.step) / p.step).rounded(.down))))
         let fy = p.height + footer / 2
@@ -272,5 +274,66 @@ struct GapChart: View {
         let last = fb >= n - 1
         ctx.draw(text(last ? "当前" : name(fb), 10, last ? .bold : .medium, last ? Theme.blue : Theme.muted),
                  at: CGPoint(x: size.width - 2, y: fy), anchor: .trailing)
+    }
+
+    /// 选中那根柱子上方的白卡：第一行开奖时间，下面三栏是次数、间隔、倍数
+    private func card(_ ctx: inout GraphicsContext, _ p: Plot, back: CGFloat, selected: Int?) {
+        let n = p.data.count
+        guard let i = selected, i < n else { return }
+        let off = p.maxOffset - clamp(back, p)
+        let x = p.x(i, off)
+        guard x > -p.step && x < p.width + p.step else { return }
+        var c = ctx
+        c.translateBy(x: left, y: 0)
+        let v = p.data[i]
+        let ratio = Double(v) / p.average
+        let tint = ratio >= 3 ? Color(0xe5484d, 0xff7a72) : ratio >= 2 ? Color(0xf08c00, 0xffb34d) : ratio >= 1 ? Theme.blue : Theme.muted
+        var guide = Path()
+        guide.move(to: CGPoint(x: x, y: 0)); guide.addLine(to: CGPoint(x: x, y: p.height - 4))
+        c.stroke(guide, with: .color(Theme.blue.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+        let dot = Path(ellipseIn: CGRect(x: x - 4.5, y: max(p.top, p.y(Double(v))) - 4.5, width: 9, height: 9))
+        c.fill(dot, with: .color(.white))
+        c.stroke(dot, with: .color(tint), lineWidth: 2.2)
+
+        let current = i == n - 1
+        let title: String
+        if current {
+            title = "当前 · 还没开出"
+        } else {
+            var issue = latest - stats.current
+            for j in (i + 1)..<(n - 1) { issue -= p.data[j] }
+            title = time(issue) ?? "第 \(issue) 期"
+        }
+        var r = String(format: "%.2f", ratio)
+        while r.hasSuffix("0") { r.removeLast() }
+        if r.hasSuffix(".") { r.removeLast() }
+        let first = max(1, stats.count - n + 2)
+        let columns: [(String, String, Color)] = [("次数", current ? "当前" : "\(first + i)", Theme.ink),
+                                                  ("间隔", "\(v) 期", Theme.ink), ("倍数", r + " 倍", tint)]
+        let w = min(p.width - 4, 214)
+        let bx = max(2, min(p.width - w - 2, x - w / 2))
+        let box = Path(roundedRect: CGRect(x: bx, y: 2, width: w, height: 66), cornerRadius: 15)
+        let fill = scheme == .dark ? Color(0x2a2c33, 0x2a2c33) : Color.white
+        c.drawLayer { layer in
+            layer.addFilter(.shadow(color: Color(0x141e3c, 0x000000, alpha: 0.2), radius: 6, x: 0, y: 5))
+            layer.fill(box, with: .color(fill))
+        }
+        c.draw(Text(title).font(.system(size: 11.5, weight: .bold)).monospacedDigit().foregroundStyle(Theme.ink),
+               at: CGPoint(x: bx + w / 2, y: 17))
+        var rule = Path()
+        rule.move(to: CGPoint(x: bx + 12, y: 28)); rule.addLine(to: CGPoint(x: bx + w - 12, y: 28))
+        c.stroke(rule, with: .color(Theme.line), lineWidth: 1)
+        let cw = (w - 8) / 3
+        for (k, column) in columns.enumerated() {
+            let cx = bx + 4 + cw * CGFloat(k) + cw / 2
+            c.draw(Text(column.0).font(.system(size: 9.5)).foregroundStyle(Theme.muted), at: CGPoint(x: cx, y: 40))
+            c.draw(Text(column.1).font(.system(size: 13.5, weight: .heavy)).monospacedDigit().foregroundStyle(column.2),
+                   at: CGPoint(x: cx, y: 56))
+            if k > 0 {
+                var line = Path()
+                line.move(to: CGPoint(x: bx + 4 + cw * CGFloat(k), y: 35)); line.addLine(to: CGPoint(x: bx + 4 + cw * CGFloat(k), y: 60))
+                c.stroke(line, with: .color(Theme.line), lineWidth: 1)
+            }
+        }
     }
 }

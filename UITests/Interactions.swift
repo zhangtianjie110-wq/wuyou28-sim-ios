@@ -96,7 +96,7 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(app.staticTexts["已查看"].waitForExistence(timeout: 3))
     }
 
-    @MainActor func testFavoriteToggleAndSimulationPanel() {
+    @MainActor func testFavoriteToggleAndRecordPanel() {
         let app = launch("ana")
         let title = app.staticTexts["分析"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 5))
@@ -106,8 +106,10 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(app.staticTexts["已取消收藏"].waitForExistence(timeout: 2))
         star.tap()
         XCTAssertTrue(app.staticTexts["已收藏组合 07 07 07"].waitForExistence(timeout: 2))
-        app.buttons["开始模拟"].tap()
-        XCTAssertTrue(app.staticTexts["开始模拟"].waitForExistence(timeout: 3))
+        let record = app.descendants(matching: .any)["record-current"].firstMatch
+        for _ in 0..<4 where !record.isHittable { app.swipeUp() }
+        record.tap()
+        XCTAssertTrue(app.staticTexts["下一期内容"].waitForExistence(timeout: 3))
     }
 
     @MainActor func testSimulationEditRejectsCompletedRounds() {
@@ -137,21 +139,22 @@ final class Interactions: XCTestCase {
         first.tap()
         XCTAssertFalse(first.isSelected)
         app.buttons["三串"].tap()
-        app.buttons["全部"].tap()
+        app.buttons["搜索"].tap()
         let search = app.textFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 3))
         search.tap()
         search.typeText("0315")
         XCTAssertTrue(app.staticTexts["0315"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertFalse(app.staticTexts["全部条件"].exists)
     }
 
-    @MainActor func testEmptyFavoritesAndReturnToList() {
-        let app = launch("condempty")
-        let empty = app.staticTexts["还没有收藏组合"]
-        XCTAssertTrue(empty.waitForExistence(timeout: 5))
-        app.buttons["全部"].tap()
-        XCTAssertTrue(app.textFields.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertFalse(empty.exists)
+    @MainActor func testTailConditionOpensAnalysis() {
+        let app = launch("condtail")
+        let cell = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tail-'")).firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 5))
+        cell.tap()
+        XCTAssertTrue(app.staticTexts["分析"].firstMatch.waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["尾数"].exists)
     }
 
     @MainActor func testCounterPanels() {

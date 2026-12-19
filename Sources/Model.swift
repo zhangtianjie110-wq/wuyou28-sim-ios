@@ -691,6 +691,35 @@ final class Model {
         return result
     }
 
+    func lastGap(_ nums: [Int]) -> Int { history.previous(nums) ?? 0 }
+    func share(_ nums: [Int], within multiple: Double) -> Double {
+        if multiple != shareFactor {
+            shares.removeAll(keepingCapacity: true)
+            shareFactor = multiple
+        }
+        if let saved = shares[nums] { return saved }
+        let result = history.share(nums, within: multiple) ?? 0
+        shares[nums] = result
+        return result
+    }
+    func missItems() -> [MissItem] {
+        if let missCache { return missCache }
+        let result = history.misses()
+        missCache = result
+        return result
+    }
+
+    // MARK: 跳转
+
+    /// 带着这组号码去分析页
+    func analyse(_ nums: [Int]) {
+        tail = nil
+        for (i, n) in nums.enumerated() { numbers[i] = n }
+        segment = nums.count
+        slot = nums.count - 1
+        go(tab: .analysis)
+    }
+
     /// 分析页正在看的那个：号码组合或尾数条件
     func analysisStats() -> Stats {
         guard let tail else { return stats(picked) }
@@ -762,35 +791,6 @@ final class Model {
             timeCache = (newest.issue, times)
         }
         return timeCache?.times[issue]
-    }
-
-    func lastGap(_ nums: [Int]) -> Int { history.previous(nums) ?? 0 }
-    func share(_ nums: [Int], within multiple: Double) -> Double {
-        if multiple != shareFactor {
-            shares.removeAll(keepingCapacity: true)
-            shareFactor = multiple
-        }
-        if let saved = shares[nums] { return saved }
-        let result = history.share(nums, within: multiple) ?? 0
-        shares[nums] = result
-        return result
-    }
-    func missItems() -> [MissItem] {
-        if let missCache { return missCache }
-        let result = history.misses()
-        missCache = result
-        return result
-    }
-
-    // MARK: 跳转
-
-    /// 带着这组号码去分析页
-    func analyse(_ nums: [Int]) {
-        tail = nil
-        for (i, n) in nums.enumerated() { numbers[i] = n }
-        segment = nums.count
-        slot = nums.count - 1
-        go(tab: .analysis)
     }
 
     /// 带着尾数条件 a → b 去分析页
