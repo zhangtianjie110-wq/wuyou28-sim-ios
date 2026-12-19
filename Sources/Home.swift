@@ -168,7 +168,7 @@ struct HomeView: View {
                         TimelineView(.animation) { time in
                             let t = time.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.4) / 1.4
                             let w = g.size.width * 0.36
-                            flowFill.frame(width: w).offset(x: w * (-1 + 3.8 * t))
+                            FlowFill().frame(width: w).offset(x: w * (-1 + 3.8 * t))
                         }
                     } else {
                         CountdownFill(countdown: model.countdown, width: g.size.width)
@@ -180,8 +180,6 @@ struct HomeView: View {
         }
         .padding(.top, 18).padding(.bottom, 16)
     }
-
-    private var flowFill: some View { FlowFill() }
 
     /// 最近 20 期和值，最新一期是蓝球；点一下去分析这个和值
     private var sums: some View {

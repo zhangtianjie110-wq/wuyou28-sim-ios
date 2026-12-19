@@ -107,11 +107,6 @@ struct HistoryIndex {
     }
 
     func misses() -> [MissItem] {
-        (0..<28).map { number in
-            let entry =  buckets[number]
-            let current = sums.count - entry.last
-            return MissItem(id: number, current: current, average: entry.average,
-                            maximum: entry.maximum)
-        }
+        (0..<28).map { MissItem(id: $0, current: sums.count - buckets[$0].last) }
     }
 }

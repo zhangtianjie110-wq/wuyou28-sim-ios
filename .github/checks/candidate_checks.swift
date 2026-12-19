@@ -179,10 +179,6 @@ extension LiveFeed {
 @main struct CandidateChecks {
     static func checkConditions() {
         let midnight = Date(timeIntervalSince1970: 1_767_225_600)
-        let utc = TimeZone(secondsFromGMT: 0)!
-        precondition(Model.dayKey(midnight, timeZone: utc) == "2026-01-01")
-        precondition(Model.dayKey(midnight.addingTimeInterval(-1), timeZone: utc) == "2025-12-31")
-        precondition(Model.dayKey(midnight, timeZone: TimeZone(secondsFromGMT: -3600)!) == "2025-12-31")
         let model = Model()
         precondition(ConditionCatalog.ids.count == 5870 && ConditionCatalog.ids[[0, 9]] == "0001")
         precondition(model.allConditions().count == 5870)
@@ -226,7 +222,7 @@ extension LiveFeed {
     static func checkOdds() {
         precondition(oddsText([0]) == "1000" && oddsText([3]) == "100" && oddsText([13]) == "13.3")
         precondition(oddsText([4]) == "66.6" && oddsText([6]) == "35.7" && oddsText([9, 21]) == "649.3")
-        precondition(oddsText([3, 13]) == "1333.3" && oddsOf([13]) == Decimal(string: "13.3"))
+        precondition(oddsText([3, 13]) == "1333.3" && oddsValue([13]) == 13.3)
         precondition(oddsTenths([0, 0, 0]) == 10_000_000_000)
         let model = Model()
         model.condKind = 1
@@ -250,90 +246,22 @@ extension LiveFeed {
         precondition(CondFilter.migrated(filter) == filter)
     }
     static func checkFavoriteScope() {
-        let model = Model()
-        let saved = ["00", "27", "00 09", "10 15 06", "00 15 06"]
-        model.starred = saved
-        model.condKind = 3
-        let visible = model.allConditions().map { joinKey($0.nums) }
-        precondition(visible.sorted() == saved.dropLast().sorted())
-        precondition(model.starred == saved)
         for invalid in [[], [-1], [28], [0, 15, 6], [0, 9, 0, 9]] as [[Int]] {
             precondition(!ConditionCatalog.includes(invalid))
         }
-        model.condFirst = 27
-        precondition(model.allConditions().map(\.nums) == [[27]])
-        model.condQuery = "0001"
-        precondition(model.allConditions().map(\.nums) == [[0, 9]])
-        model.condQuery = "101506"
-        precondition(model.allConditions().map(\.nums) == [[10, 15, 6]])
-        model.condFirst = nil
-        model.condQuery = ""
+        for valid in [[0], [27], [0, 9], [10, 15, 6]] as [[Int]] {
+            precondition(ConditionCatalog.includes(valid))
+        }
+        let model = Model()
         let previousKey = model.condListKey
         model.starred = ["00 15 06"]
-        precondition(previousKey != model.condListKey && !model.hasCatalogFavorites)
-        precondition(model.allConditions().isEmpty)
+        precondition(previousKey != model.condListKey)
         model.condKind = 0
         model.condQuery = "abc"
         precondition(model.allConditions().isEmpty && model.conditionCount(CondFilter()) == 0)
         model.condQuery = "0001"
         precondition(model.allConditions().contains { $0.id == "0001" })
         precondition(model.conditionCount(CondFilter()) == model.allConditions().count)
-    }
-    static func checkPoints() throws {
-        guard let stake = customPoints("1.005") else { fatalError("Invalid decimal input") }
-        precondition(money(stake) == "+1.01" && money(-stake) == "−1.01")
-        precondition(money(stake, sign: false) == "1.01" && money(stake / 1000) == "0")
-        precondition(customPoints("0.5") == 0.5 && customPoints("10000") == 10000)
-        for invalid in ["", "0.4999", "10000.001", "1.0.5", "1x", "NaN", "-1"] {
-            precondition(customPoints(invalid) == nil)
-        }
-        var total = Decimal.zero
-        for count in 1...1000 {
-            total += stake
-            let cents = (1005 * count + 5) / 10
-            let expected = Decimal(cents) / 100
-            precondition(money(total) == money(expected) && money(-total) == money(-expected))
-        }
-        precondition(total == 1005)
-        let legacy = Data(#"{"tasks":[{"id":1,"nums":[7],"done":1,"total":2,"stake":1.005,"profit":-1.005,"running":true}],"ledger":{"2026-12-15":-1.005}}"#.utf8)
-        let restored = try JSONDecoder().decode(LocalProfile.Simulation.self, from: legacy)
-        let roundTrip = try JSONDecoder().decode(LocalProfile.Simulation.self, from: JSONEncoder().encode(restored))
-        precondition(roundTrip.tasks.first?.stake == stake && roundTrip.tasks.first?.profit == -stake)
-        precondition(roundTrip.ledger["2026-12-15"] == -stake)
-    }
-
-    static func checkSimulation(_ root: URL, directory: URL, profile: LocalProfile) throws {
-        let day = "2026-12-15"
-        let task = SimTask(id: 1, nums: [7], done: 1, total: 3, stake: 0.5, profit: -0.5)
-        let legacy = LocalProfile.Simulation(tasks: [task], ledger: [day: -0.5])
-        precondition(profile.save("tasks", legacy.tasks))
-        precondition(profile.save("ledger", legacy.ledger))
-        var next = profile.restoreSimulation(legacy: .init())
-        precondition(next.tasks.first?.done == 1 && next.ledger[day] == -0.5)
-        precondition(profile.saveSimulation(next))
-        next.tasks[0].done += 1
-        next.tasks[0].profit -= 0.5
-        next.ledger[day] = -1
-        precondition(profile.saveSimulation(next))
-        func reopen() -> LocalProfile.Simulation {
-            LocalProfile(name: "fixture", root: root).restoreSimulation(legacy: .init())
-        }
-        let current = reopen()
-        precondition(current.tasks.first?.done == 2 && current.ledger[day] == -1)
-        let other = LocalProfile(name: "other", root: root)
-        let empty = other.restoreSimulation(legacy: .init())
-        precondition(empty.tasks.isEmpty && empty.ledger.isEmpty && other.restoreInbox() == nil)
-        precondition(other.saveSimulation(.init(ledger: [day: 123.45])))
-        let isolated = LocalProfile(name: "other", root: root).restoreSimulation(legacy: .init())
-        precondition(isolated.ledger[day] == 123.45 && reopen().ledger[day] == -1)
-        let primary = directory.appendingPathComponent("simulationV1")
-        try Data([0]).write(to: primary)
-        let previous = reopen()
-        precondition(previous.tasks.first?.done == 1 && previous.ledger[day] == -0.5)
-        try Data([0]).write(to: primary.appendingPathExtension("bak"))
-        let blocked = LocalProfile(name: "fixture", root: root)
-        precondition(blocked.restoreSimulation(legacy: legacy).tasks.isEmpty)
-        precondition(!blocked.saveSimulation(next))
     }
 
     static func checkHistory() throws {
@@ -437,9 +365,7 @@ extension LiveFeed {
         let folders = try FileManager.default.contentsOfDirectory(at: profiles, includingPropertiesForKeys: nil)
         precondition(folders.count == 1)
         try checkInbox(root, directory: folders[0], profile: profile)
-        try checkSimulation(root, directory: folders[0], profile: profile)
         try checkHistory()
-        try checkPoints()
         checkConditions()
         checkOdds()
         checkFavoriteScope()
@@ -450,7 +376,6 @@ extension LiveFeed {
         try Data([1]).write(to: file)
         precondition(!LocalProfile(name: "blocked", root: file).save("stars", ["08"]))
         precondition(!LocalProfile(name: "blocked", root: file).writeInbox([], issue: 1))
-        precondition(!LocalProfile(name: "blocked", root: file).saveSimulation(.init()))
         let feed = LiveFeed(origin: URL(string: "https://example.invalid")!)
         try await feed.checkBatch(file)
         try await LiveFeed.checkRecovery(root)

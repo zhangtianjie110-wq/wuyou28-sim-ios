@@ -184,7 +184,6 @@ struct BackBar<Trailing: View>: View {
 struct SegmentBar: View {
     let items: [String]
     let selected: Int
-    var fontSize: CGFloat = 13
     let pick: (Int) -> Void
     @Namespace private var space
     var body: some View {
@@ -196,7 +195,7 @@ struct SegmentBar: View {
                     Haptics.selection()
                 } label: {
                     Text(items[i])
-                        .font(.system(size: fontSize, weight: on ? .bold : .regular))
+                        .font(.system(size: 13, weight: on ? .bold : .regular))
                         .foregroundStyle(on ? Theme.blue : Theme.ink)
                         .frame(maxWidth: .infinity).frame(height: 32)
                         .background {
@@ -218,19 +217,11 @@ struct EmptyState: View {
     let icon: String
     let title: String
     let sub: String
-    var button: String?
-    var action: () -> Void = {}
     var body: some View {
         VStack(spacing: 12) {
             Icon(icon, 40).foregroundStyle(Theme.muted)
             Text(title).font(.system(size: 19, weight: .bold)).padding(.top, 4)
             Text(sub).font(.system(size: 13)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
-            if let button {
-                Button(action: action) {
-                    Text(button).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.blue)
-                        .padding(.horizontal, 28).frame(height: 44).card(22)
-                }.buttonStyle(PressStyle()).padding(.top, 8)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

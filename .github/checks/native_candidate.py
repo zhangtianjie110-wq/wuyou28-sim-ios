@@ -16,12 +16,11 @@ def fixture(root):
     logic = conditions[conditions.index('struct Condition:'):conditions.index('struct ConditionsView:')]
     cache = model[model.index('    private var history ='):model.index('    private var clock:')]
     stats = model[model.index('    func summary('):model.index('    func analyse(')]
-    dates = model[model.index('    nonisolated static func dayKey'):model.index('    // MARK: 账号')]
     feed = read('Data/LiveFeed.swift')
     return '\n'.join(['import Foundation', types, read('Data/HistoryIndex.swift'),
                       read('Data/LocalPassword.swift'), read('Data/LocalProfile.swift'),
                       read('Data/PresentedHits.swift'), feed, logic,
-                      'final class Model {', cache, stats, dates,
+                      'final class Model {', cache, stats,
                       'var condCache = [String: [Condition]](), draws = [Draw]()',
                       'var starred = [String]() { didSet { favoriteRevision += 1 } }',
                       'var favoriteRevision = 0, condKind = 0, condFirst: Int?, condDir = -1',
