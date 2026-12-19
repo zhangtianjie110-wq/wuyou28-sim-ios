@@ -39,7 +39,7 @@ private struct ComboPeek: View {
             HStack(spacing: 24) {
                 item("平均", "\(s.average)")
                 item("倍数", String(format: "%.1f倍", Double(s.current) / Double(s.average)))
-                item("赔率", "\(s.odds)")
+                item("赔率", s.odds)
             }
         }
         .padding(24)
