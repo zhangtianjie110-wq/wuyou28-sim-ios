@@ -153,7 +153,7 @@ struct SimView: View {
             VStack(spacing: 10) {
                 HStack(spacing: 10) {
                     tile("本组盈亏", money(task.profit), tone(task.profit))
-                    tile("赔率", "\(oddsOf(task.nums))", Theme.blue)
+                    tile("赔率", oddsText(task.nums), Theme.blue)
                 }
                 HStack(spacing: 10) {
                     tile("模拟积分", money(task.stake, sign: false), Theme.blue, edit: true)
@@ -268,7 +268,7 @@ struct SimPanel: View {
                         Ball(text: String(format: "%02d", model.newNumbers[i]), size: 52, hot: true, font: 19)
                     }
                 }
-                Text("赔率 \(oddsOf(model.newNumbers)) · 中了全部滚到下一关").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                Text("赔率 \(oddsText(model.newNumbers)) · 中了全部滚到下一关").font(.system(size: 13)).foregroundStyle(Theme.muted)
             }
             field("模拟积分", options: Self.presets.map { money($0, sign: false) },
                   selected: customStake ? nil : Self.presets.firstIndex(of: stake), custom: customStake, text: $stakeText, decimal: true) { i in

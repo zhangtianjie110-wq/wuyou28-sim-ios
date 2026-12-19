@@ -72,8 +72,8 @@ extension Model {
         if !inRange(c.multiple, f.curLo, f.curHi, 0) { return false }
         if f.lastLo != 0 || f.lastHi != nil,
            (c.mean == 0 || !inRange(Double(lastGap(c.nums)) / c.mean, f.lastLo, f.lastHi, 0)) { return false }
-        if f.oddLo != 1000 || f.oddHi != nil,
-           !inRange(Double(oddsOf(c.nums)), f.oddLo, f.oddHi, 1000) { return false }
+        if f.oddLo != CondFilter.oddFloor || f.oddHi != nil,
+           !inRange(oddsValue(c.nums), f.oddLo, f.oddHi, CondFilter.oddFloor) { return false }
         if let least = f.shareP, share(c.nums, f.shareK) < least { return false }
         return true
     }

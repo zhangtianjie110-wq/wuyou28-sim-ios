@@ -51,7 +51,7 @@ struct HistoryIndex {
     func summary(_ nums: [Int]) -> Summary {
         let entry = hits(nums)
         return Summary(current: sums.count - entry.last, average: entry.average,
-                       count: entry.count, odds: oddsOf(nums), mean: entry.mean)
+                       count: entry.count, odds: oddsText(nums), mean: entry.mean)
     }
 
     func previous(_ nums: [Int]) -> Int? { hits(nums).intervals.last.map { Int($0) } }
@@ -71,7 +71,7 @@ struct HistoryIndex {
         let current = sums.count - entry.last
         var gaps = entry.intervals.map { Int($0) }
         gaps.append(current)
-        return Stats(current: current, average: entry.average, count: entry.count, odds: oddsOf(nums),
+        return Stats(current: current, average: entry.average, count: entry.count, odds: oddsText(nums),
                      maximum: entry.maximum, gaps: gaps)
     }
 

@@ -36,7 +36,19 @@ let waysTable: [Int] = (0..<28).map { s in
     return n
 }
 func ways(_ sum: Int) -> Int { waysTable[sum] }
-func oddsOf(_ nums: [Int]) -> Int { nums.reduce(1) { $0 * (1000 / ways($1)) } }
+/// 赔率只留一位小数，多余的直接舍去：单个和值赔率 = 1000 ÷ 组合数（13 → 13.3333 → 13.3），
+/// 串投赔率 = 各号码赔率相乘后再舍到一位（03 13 → 100 × 13.3333… = 1333.3）
+func oddsTenths(_ nums: [Int]) -> Int {
+    let top = nums.reduce(10) { total, _ in total * 1000 }
+    return top / nums.reduce(1) { $0 * ways($1) }
+}
+func oddsOf(_ nums: [Int]) -> Decimal { Decimal(oddsTenths(nums)) / 10 }
+func oddsValue(_ nums: [Int]) -> Double { Double(oddsTenths(nums)) / 10 }
+/// 13.3、1000（整数不写 .0）
+func oddsText(_ nums: [Int]) -> String {
+    let t = oddsTenths(nums)
+    return t % 10 == 0 ? String(t / 10) : "\(t / 10).\(t % 10)"
+}
 func joinCode(_ nums: [Int]) -> String { nums.map { String(format: "%02d", $0) }.joined() }
 func joinKey(_ nums: [Int]) -> String { nums.map { String(format: "%02d", $0) }.joined(separator: " ") }
 func parseKey(_ key: String) -> [Int] { key.split(separator: " ").compactMap { Int($0) } }
@@ -57,8 +69,8 @@ func money(_ value: Decimal, sign: Bool = true) -> String {
     return sign ? "+" + text : text
 }
 
-struct Summary { let current: Int; let average: Int; let count: Int; let odds: Int; let mean: Double }
-struct Stats { let current: Int; let average: Int; let count: Int; let odds: Int; let maximum: Int; let gaps: [Int] }
+struct Summary { let current: Int; let average: Int; let count: Int; let odds: String; let mean: Double }
+struct Stats { let current: Int; let average: Int; let count: Int; let odds: String; let maximum: Int; let gaps: [Int] }
 struct MissItem: Identifiable { let id: Int; let current: Int; let average: Int; let maximum: Int }
 
 struct SimTask: Codable, Identifiable {
@@ -88,13 +100,24 @@ struct CondFilter: Codable, Equatable {
     var curHi: Double?          // nil = 不限
     var lastLo = 0.0
     var lastHi: Double?
-    var oddLo = 1000.0
+    var oddLo = CondFilter.oddFloor
     var oddHi: Double?
+    var oddBase: Double? = CondFilter.oddFloor   // 旧版本没有这一项，那时赔率从 1000 起
     var shareK = 2.5            // 统计倍数
     var shareP: Double?         // 最低占比（%）
 
     var isOn: Bool {
-        curLo != 0 || curHi != nil || lastLo != 0 || lastHi != nil || oddLo != 1000 || oddHi != nil || shareP != nil
+        curLo != 0 || curHi != nil || lastLo != 0 || lastHi != nil || oddLo != CondFilter.oddFloor || oddHi != nil || shareP != nil
+    }
+
+    static let oddFloor = 100.0
+
+    /// 旧版本存下的筛选：最小赔率 1000 表示不筛，换成现在的 100
+    static func migrated(_ saved: CondFilter?) -> CondFilter? {
+        guard var f = saved, f.oddBase == nil else { return saved }
+        if f.oddLo == 1000 { f.oddLo = oddFloor }
+        f.oddBase = oddFloor
+        return f.isOn ? f : nil
     }
 }
 
@@ -174,7 +197,7 @@ final class Model {
     var condFirst: Int?
     var condQuery = ""
     var condDir: Int = load("condDir", -1) { didSet { save("condDir", condDir) } }   // -1 从高到低
-    var filter: CondFilter? = load("filter", nil) { didSet { save("filter", filter) } }
+    var filter: CondFilter? = CondFilter.migrated(load("filter", nil)) { didSet { save("filter", filter) } }
     @ObservationIgnored var condCache: [String: [Condition]] = [:]
 
     private var simulation = LocalProfile.Simulation()
@@ -675,7 +698,7 @@ final class Model {
         for i in list.indices where list[i].running && !list[i].ended {
             let t = list[i]
             let hit = t.nums.allSatisfy { Int.random(in: 0..<1000) < ways($0) }   // 每一关各开一次
-            let delta = hit ? t.stake * Decimal(oddsOf(t.nums) - 1) : -t.stake
+            let delta = hit ? t.stake * (oddsOf(t.nums) - 1) : -t.stake
             list[i].done += 1
             list[i].profit += delta
             if list[i].ended { list[i].running = false }

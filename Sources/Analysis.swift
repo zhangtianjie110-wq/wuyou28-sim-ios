@@ -69,12 +69,12 @@ struct AnalysisView: View {
     }
 
     private func tiles(_ s: Stats) -> some View {
-        let items = [("出现次数", s.count), ("赔率", s.odds), ("平均间隔", s.average), ("最大间隔", s.maximum)]
+        let items = [("出现次数", String(s.count)), ("赔率", s.odds), ("平均间隔", String(s.average)), ("最大间隔", String(s.maximum))]
         return HStack(spacing: 8) {
             ForEach(items.indices, id: \.self) { i in
                 VStack(spacing: 2) {
                     Text(items[i].0).font(.system(size: 11)).foregroundStyle(Theme.muted)
-                    Text(String(items[i].1)).font(.system(size: 17, weight: .bold)).monospacedDigit()
+                    Text(items[i].1).font(.system(size: 17, weight: .bold)).monospacedDigit()
                         .foregroundStyle(Theme.blue).lineLimit(1).minimumScaleFactor(0.5)
                 }
                 .padding(.horizontal, 4)

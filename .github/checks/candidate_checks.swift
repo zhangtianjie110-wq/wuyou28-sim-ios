@@ -223,6 +223,32 @@ extension LiveFeed {
         precondition(DrawTiming.deadline(previous: .distantPast, received: midnight, sameIssue: true, now: later) == midnight)
         precondition(DrawTiming.deadline(previous: midnight, received: later, sameIssue: true, now: midnight) == later)
     }
+    static func checkOdds() {
+        precondition(oddsText([0]) == "1000" && oddsText([3]) == "100" && oddsText([13]) == "13.3")
+        precondition(oddsText([4]) == "66.6" && oddsText([6]) == "35.7" && oddsText([9, 21]) == "649.3")
+        precondition(oddsText([3, 13]) == "1333.3" && oddsOf([13]) == Decimal(string: "13.3"))
+        precondition(oddsTenths([0, 0, 0]) == 10_000_000_000)
+        let model = Model()
+        model.condKind = 1
+        precondition(model.allConditions().count == 675 && model.conditionCount(CondFilter()) == 675)
+        var filter = CondFilter()
+        precondition(!filter.isOn)
+        filter.oddLo = 1000
+        precondition(filter.isOn && model.conditionCount(filter) == 359)
+        filter.oddLo = 100
+        filter.oddHi = 500
+        precondition(model.conditionCount(filter) == 192)
+        var saved = CondFilter()
+        saved.oddLo = 1000
+        saved.oddBase = nil
+        precondition(CondFilter.migrated(saved) == nil)
+        saved.oddHi = 5000
+        let migrated = CondFilter.migrated(saved)
+        precondition(migrated?.oddLo == 100 && migrated?.oddHi == 5000 && migrated?.oddBase == 100)
+        filter = CondFilter()
+        filter.oddLo = 1000
+        precondition(CondFilter.migrated(filter) == filter)
+    }
     static func checkFavoriteScope() {
         let model = Model()
         let saved = ["00", "27", "00 09", "10 15 06", "00 15 06"]
@@ -415,6 +441,7 @@ extension LiveFeed {
         try checkHistory()
         try checkPoints()
         checkConditions()
+        checkOdds()
         checkFavoriteScope()
         try Data([0]).write(to: folders[0].appendingPathComponent("stars"))
         precondition(profile.read("stars", fallback: [String]()) == ["07"])
