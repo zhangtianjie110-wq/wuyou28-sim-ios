@@ -20,7 +20,7 @@ private struct MissSize {
 }
 
 struct MissView: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     let bottomSpace: CGFloat
     @State private var shown = 0        // 当前大卡片
 

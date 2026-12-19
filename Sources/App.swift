@@ -3,17 +3,17 @@ import SwiftUI
 @main
 struct Wuyou28SimApp: App {
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
-    @StateObject private var model = Model()
+    @State private var model = Model()
     var body: some Scene {
         WindowGroup {
-            RootView().environmentObject(model)
+            RootView().environment(model)
                 .preferredColorScheme(model.theme == "light" ? .light : model.theme == "dark" ? .dark : nil)
         }
     }
 }
 
 struct RootView: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
     // 打开 App 放一次启动动画（截图模式和「减弱动态效果」时不放）
@@ -68,7 +68,8 @@ struct RootView: View {
     private var tabs: some View {
         TabView(selection: Binding(get: { model.tab }, set: {
             if $0 != model.tab { Haptics.selection() }
-            model.tab = $0; model.sheet = nil
+            if model.tab != $0 { model.tab = $0 }
+            if model.sheet != nil { model.sheet = nil }
         })) {
             ForEach(Tab.allCases, id: \.self) { tab in
                 ZStack {

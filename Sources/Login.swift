@@ -24,7 +24,7 @@ struct InputRow: View {
 }
 
 struct LoginView: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     @State private var name = ""
     @State private var password = ""
     @State private var again = ""

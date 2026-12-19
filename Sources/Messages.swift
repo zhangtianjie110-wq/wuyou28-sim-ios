@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct MessagesView: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     @State private var kind = 0
     @State private var opened: UUID?
     // 正在被手指拖着的那一条；手势结束或被滚动打断都会自动复位

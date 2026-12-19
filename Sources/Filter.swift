@@ -50,7 +50,7 @@ private struct WheelSpec {
 
 /// 条件筛选：当前倍数、上次倍数、实际赔率、出现占比，四项同时生效
 struct FilterPanel: View {
-    @EnvironmentObject private var model: Model
+    @Environment(Model.self) private var model
     @State var draft: CondFilter
     @State private var matches = 0
     @State private var countedDraft: CondFilter?

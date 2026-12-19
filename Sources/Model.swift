@@ -1,4 +1,5 @@
 import SwiftUI
+import Observation
 import UserNotifications
 import Network
 
@@ -152,18 +153,20 @@ private func save<T: Encodable>(_ key: String, _ value: T) {
     store.set(encoded, forKey: key)
 }
 
+/// 用 @Observable：每个页面只在自己读到的数据变化时才刷新，不再是任何一个值变了所有页面一起重算
 @MainActor
-final class Model: ObservableObject {
+@Observable
+final class Model {
     static var interval = 150
 
-    @Published var tab: Tab = .home
-    @Published var screen: Screen = .tabs
-    @Published var sheet: Sheet?
-    @Published var toast: String?
-    @Published var loggedIn = false
-    @Published var registering = false
+    var tab: Tab = .home
+    var screen: Screen = .tabs
+    var sheet: Sheet?
+    var toast: String?
+    var loggedIn = false
+    var registering = false
 
-    @Published var draws: [Draw] = []       // 新的在前
+    var draws: [Draw] = []       // 新的在前
     /// 倒计时每秒跳一次。单独放在 countdown 里，只让显示倒计时的小视图跟着刷新，
     /// 不再让所有页面（条件网格、遗漏、分析图表等）每秒整页重算。
     let countdown = Countdown()
@@ -171,34 +174,34 @@ final class Model: ObservableObject {
         get { countdown.seconds }
         set { if countdown.seconds != newValue { countdown.seconds = newValue } }
     }
-    @Published private(set) var waitingForDraw = false
+    private(set) var waitingForDraw = false
     var drawing: Bool { waitingForDraw || rolling != nil }
     nonisolated static let rollDuration = 0.58
     nonisolated static let rollStagger = 0.12
-    @Published var rolling: Draw?
-    @Published var landed: Int?
-    @Published var period: Int = load("period", 20) { didSet { save("period", period) } }
-    @Published var count: Int = load("count", 100) { didSet { save("count", count) } }   // 0 = 全部
+    var rolling: Draw?
+    var landed: Int?
+    var period: Int = load("period", 20) { didSet { save("period", period) } }
+    var count: Int = load("count", 100) { didSet { save("count", count) } }   // 0 = 全部
 
-    @Published var segment = 3
-    @Published var numbers = [7, 7, 7]
-    @Published var slot = 2
-    private var profile: LocalProfile?
-    private var favoriteStarts: [String: Int] = [:]
-    @Published var starred: [String] = [] {
+    var segment = 3
+    var numbers = [7, 7, 7]
+    var slot = 2
+    @ObservationIgnored private var profile: LocalProfile?
+    @ObservationIgnored private var favoriteStarts: [String: Int] = [:]
+    var starred: [String] = [] {
         didSet { favoriteRevision += 1 }
     }
     private(set) var favoriteRevision = 0
 
-    @Published var missSel: Int?            // nil = 倍数最高的那个
-    @Published var condKind = 0
-    @Published var condFirst: Int?
-    @Published var condQuery = ""
-    @Published var condDir: Int = load("condDir", -1) { didSet { save("condDir", condDir) } }   // -1 从高到低
-    @Published var filter: CondFilter? = CondFilter.migrated(load("filter", nil)) { didSet { save("filter", filter) } }
-    var condCache: [String: [Condition]] = [:]
+    var missSel: Int?            // nil = 倍数最高的那个
+    var condKind = 0
+    var condFirst: Int?
+    var condQuery = ""
+    var condDir: Int = load("condDir", -1) { didSet { save("condDir", condDir) } }   // -1 从高到低
+    var filter: CondFilter? = CondFilter.migrated(load("filter", nil)) { didSet { save("filter", filter) } }
+    @ObservationIgnored var condCache: [String: [Condition]] = [:]
 
-    @Published private var simulation = LocalProfile.Simulation()
+    private var simulation = LocalProfile.Simulation()
     var tasks: [SimTask] { simulation.tasks }
     var ledger: [String: Decimal] { simulation.ledger }
 
@@ -224,14 +227,14 @@ final class Model: ObservableObject {
         return true
     }
     private let diskQueue = DispatchQueue(label: "com.wuyou28.sim.disk", qos: .utility)
-    @Published var selectedTask = 0
-    @Published var newNumbers = [7, 14, 21]
+    var selectedTask = 0
+    var newNumbers = [7, 14, 21]
 
     private typealias Inbox = LocalProfile.Inbox
-    private var checkedIssue = 0
-    private var inboxNeedsRetry = false
-    private var pendingWrite: Task<Void, Never>?
-    @Published var messages: [Message] = [] {
+    @ObservationIgnored private var checkedIssue = 0
+    @ObservationIgnored private var inboxNeedsRetry = false
+    @ObservationIgnored private var pendingWrite: Task<Void, Never>?
+    var messages: [Message] = [] {
         didSet {
             guard profile != nil, pendingWrite == nil else { return }
             pendingWrite = Task { [weak self] in
@@ -245,23 +248,23 @@ final class Model: ObservableObject {
         pendingWrite = nil
         if let profile { inboxNeedsRetry = !profile.writeInbox(messages, issue: checkedIssue) }
     }
-    @Published var theme = store.string(forKey: "theme") ?? "auto" { didSet { store.set(theme, forKey: "theme") } }
-    @Published var remindHit = store.bool(forKey: "remindHit") { didSet { store.set(remindHit, forKey: "remindHit") } }
-    @Published var remindSound = store.object(forKey: "remindSound") as? Bool ?? true { didSet { store.set(remindSound, forKey: "remindSound") } }
-    @Published var remindQuiet = store.bool(forKey: "remindQuiet") { didSet { store.set(remindQuiet, forKey: "remindQuiet") } }
+    var theme = store.string(forKey: "theme") ?? "auto" { didSet { store.set(theme, forKey: "theme") } }
+    var remindHit = store.bool(forKey: "remindHit") { didSet { store.set(remindHit, forKey: "remindHit") } }
+    var remindSound = store.object(forKey: "remindSound") as? Bool ?? true { didSet { store.set(remindSound, forKey: "remindSound") } }
+    var remindQuiet = store.bool(forKey: "remindQuiet") { didSet { store.set(remindQuiet, forKey: "remindQuiet") } }
 
 
     // 首页状态：接真实数据后由数据层设置
-    @Published var offline = false          // 断网页
-    @Published var loading = false          // 加载中
-    @Published var late = false             // 开奖结果延迟
-    @Published var maintenance = 0          // 维护剩余秒数，0 = 没在维护
-    @Published var maintenanceEnd = "00:30" // 恢复开奖的时间
+    var offline = false          // 断网页
+    var loading = false          // 加载中
+    var late = false             // 开奖结果延迟
+    var maintenance = 0          // 维护剩余秒数，0 = 没在维护
+    var maintenanceEnd = "00:30" // 恢复开奖的时间
 
     private let client = LiveFeed(origin: URL(string: "https://wuyoujnd28.com")!)
     private let presenter = HitPresenter()
     private let network = NWPathMonitor()
-    private var connected: Bool?
+    @ObservationIgnored private var connected: Bool?
     private var history = HistoryIndex() {
         didSet {
             clearStatistics()
@@ -269,30 +272,30 @@ final class Model: ObservableObject {
         }
     }
     private(set) var historyRevision = 0
-    private var gapCache: [[Int]: Stats] = [:]
-    private var missCache: [MissItem]?
-    private var shares: [[Int]: Double] = [:]
-    private var shareFactor = 0.0
+    @ObservationIgnored private var gapCache: [[Int]: Stats] = [:]
+    @ObservationIgnored private var missCache: [MissItem]?
+    @ObservationIgnored private var shares: [[Int]: Double] = [:]
+    @ObservationIgnored private var shareFactor = 0.0
     private func clearStatistics() {
         condCache.removeAll()
         gapCache.removeAll()
         shares.removeAll()
         missCache = nil
     }
-    private var clock: Task<Void, Never>?
-    private var simClock: Task<Void, Never>?
-    private var toastTask: Task<Void, Never>?
-    private var polling: Task<Void, Never>?
-    private var refreshRequested = true
-    private var nextPoll = Date.distantPast
-    private var nextAudit = Date.distantPast
-    private var retryDelay = 2
+    private var clock: Task<Void, Never>?   // 视图不读它，不会引起刷新
+    @ObservationIgnored private var simClock: Task<Void, Never>?
+    @ObservationIgnored private var toastTask: Task<Void, Never>?
+    @ObservationIgnored private var polling: Task<Void, Never>?
+    @ObservationIgnored private var refreshRequested = true
+    @ObservationIgnored private var nextPoll = Date.distantPast
+    @ObservationIgnored private var nextAudit = Date.distantPast
+    @ObservationIgnored private var retryDelay = 2
     /// 首页“加载中”最多等多久（有缓存时只是补几期，没缓存要下载全部历史，给长一点）
     private static let loadTimeout: Duration = .seconds(15)
     private static let firstLoadTimeout: Duration = .seconds(45)
-    private var loadWatchdog: Task<Void, Never>?
-    private var loadTimedOut = false
-    private var loadRetried = false
+    @ObservationIgnored private var loadWatchdog: Task<Void, Never>?
+    @ObservationIgnored private var loadTimedOut = false
+    @ObservationIgnored private var loadRetried = false
     private(set) var deadline = Date.distantPast
 
     private func openProfile(_ name: String) {
@@ -801,9 +804,9 @@ final class Model: ObservableObject {
         }
     }
 
-    private var authenticating = false { didSet { if signingIn != authenticating { signingIn = authenticating } } }
+    @ObservationIgnored private var authenticating = false { didSet { if signingIn != authenticating { signingIn = authenticating } } }
     /// 登录、注册时校验密码要半秒到一秒，按钮上显示转圈
-    @Published private(set) var signingIn = false
+    private(set) var signingIn = false
     private var accounts: [String: String] {
         get { load("accounts", [:]) }
         set { save("accounts", newValue) }
@@ -887,5 +890,5 @@ final class Model: ObservableObject {
 /// 倒计时秒数，单独发布变化
 @MainActor
 final class Countdown: ObservableObject {
-    @Published var seconds = 0
+    var seconds = 0
 }
