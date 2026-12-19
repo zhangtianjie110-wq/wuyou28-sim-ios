@@ -21,7 +21,7 @@ private enum WheelKind {
     var hint: String {
         switch self {
         case .multiple: "倍数，最多两位小数"
-        case .odd: "1000～20000 的整数"
+        case .odd: "100～20000 的整数"
         case .factor: "大于 0 的倍数，最多两位小数"
         case .percent: "30～100"
         }
@@ -33,7 +33,7 @@ private enum WheelKind {
         guard t.wholeMatch(of: #/\d+(\.\d{1,2})?/#) != nil, let v = Double(t) else { return nil }
         switch self {
         case .multiple: return v
-        case .odd: return v >= 1000 && v <= 20000 && v == v.rounded() ? v : nil
+        case .odd: return v >= CondFilter.oddFloor && v <= 20000 && v == v.rounded() ? v : nil
         case .factor: return v > 0 ? v : nil
         case .percent: return v >= 30 && v <= 100 ? v : nil
         }
@@ -125,7 +125,7 @@ struct FilterPanel: View {
     private func spec(_ side: Int) -> WheelSpec {
         let lo = side == 0
         let multiples = steps(0, 10, 0.5)
-        let odds = steps(1000, 20000, 500)
+        let odds = steps(100, 900, 100) + steps(1000, 20000, 500)
         switch draft.tab {
         case 0:
             return WheelSpec(title: lo ? "最小倍数" : "最大倍数", kind: .multiple, choices: lo ? multiples : [nil] + multiples,
