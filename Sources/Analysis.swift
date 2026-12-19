@@ -26,6 +26,8 @@ struct AnalysisView: View {
             .padding(.bottom, bottomSpace + 16)
         }
         .scrollIndicators(.hidden)
+        // 和原型一样：往上滚时内容停在状态栏下面，不钻到时间和电量后面
+        .clipShape(TopEdgeClip(overflow: 10))
         #if DEBUG
         .defaultScrollAnchor(Model.shotScene == "anarecs" ? .bottom : .top)
         #endif
@@ -46,7 +48,7 @@ struct AnalysisView: View {
         HStack(spacing: 20) {
             if let tail = model.tail {
                 // 尾数条件的号码在条件页「尾数」里换
-                ForEach([tail / 10, tail % 10], id: \.self) { d in
+                ForEach(Array([tail / 10, tail % 10].enumerated()), id: \.offset) { _, d in
                     Button {
                         model.condTail = true
                         model.condSearching = false
