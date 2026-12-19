@@ -112,23 +112,6 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(app.staticTexts["下一期内容"].waitForExistence(timeout: 3))
     }
 
-    @MainActor func testSimulationEditRejectsCompletedRounds() {
-        let app = launch("simedit")
-        let save = app.buttons["保存"]
-        XCTAssertTrue(save.waitForExistence(timeout: 5))
-        let custom = app.buttons.matching(identifier: "其他")
-        XCTAssertEqual(custom.count, 2)
-        custom.element(boundBy: 1).tap()
-        let rounds = app.textFields["输入轮数"]
-        XCTAssertTrue(rounds.waitForExistence(timeout: 3))
-        rounds.tap()
-        rounds.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 2) + "12")
-        XCTAssertEqual(rounds.value as? String, "12")
-        save.tap()
-        XCTAssertTrue(app.staticTexts["轮数要大于 12，最多 1000"].waitForExistence(timeout: 3))
-        XCTAssertTrue(save.exists)
-    }
-
     @MainActor func testSinglePageConditions() {
         let app = launch("cond")
         let first = app.descendants(matching: .any)["first-0"].firstMatch

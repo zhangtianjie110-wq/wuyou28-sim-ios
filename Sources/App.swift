@@ -90,10 +90,8 @@ struct RootView: View {
         let space: CGFloat = 12
         switch tab {
         case .home: HomeView()
-        case .miss: MissView(bottomSpace: space)
         case .cond: ConditionsView(bottomSpace: space)
         case .analysis: AnalysisView(bottomSpace: space)
-        case .sim: SimView(bottomSpace: space)
         }
     }
 }

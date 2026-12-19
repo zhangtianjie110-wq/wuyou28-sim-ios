@@ -149,12 +149,12 @@ enum DrawTiming {
     }
 }
 
-enum Sheet: Equatable { case period, count, keypad, filter, simNew, simEdit, calendar, records, record }
+enum Sheet: Equatable { case period, count, keypad, filter, records, record }
 enum Screen: Equatable { case tabs, messages }
 enum Tab: Int, CaseIterable {
-    case home, miss, cond, analysis, sim
-    var title: String { ["首页", "遗漏", "条件", "分析", "模拟"][rawValue] }
-    var icon: String { ["ic-house", "ic-history", "ic-sliders-horizontal", "ic-chart-column", "ic-sim"][rawValue] }
+    case home, cond, analysis
+    var title: String { ["首页", "条件", "分析"][rawValue] }
+    var icon: String { ["ic-house", "ic-sliders-horizontal", "ic-chart-column"][rawValue] }
 }
 
 private let store = UserDefaults.standard
@@ -221,34 +221,7 @@ final class Model {
     @ObservationIgnored var condCache: [String: [Condition]] = [:]
 
     private var simulation = LocalProfile.Simulation()
-    var tasks: [SimTask] { simulation.tasks }
-    var ledger: [String: Decimal] { simulation.ledger }
-
-    func saveTasks(_ list: [SimTask], ledger: [String: Decimal]? = nil) -> Bool {
-        let next = LocalProfile.Simulation(tasks: list, ledger: ledger ?? simulation.ledger)
-        // 和后台写排在同一个队列里，保证磁盘上的先后顺序和操作顺序一致
-        if let profile, !diskQueue.sync(execute: { profile.saveSimulation(next) }) { return false }
-        simulation = next
-        return true
-    }
-
-    /// 模拟每 4 秒跑一轮，写盘放到后台，不占主线程。
-    /// 每次写的是完整状态，某次写失败下一轮会整份重写。
-    private func saveTasksInBackground(_ list: [SimTask], ledger: [String: Decimal]) -> Bool {
-        // 本地数据损坏、不允许覆盖时，和原来一样不推进
-        if let profile, !profile.simulationWritable { return false }
-        let next = LocalProfile.Simulation(tasks: list, ledger: ledger)
-        simulation = next
-        guard let profile else { return true }
-        diskQueue.async {
-            if !profile.saveSimulation(next) { NSLog("Simulation write failed; retrying next round") }
-        }
-        return true
-    }
-    private let diskQueue = DispatchQueue(label: "com.wuyou28.sim.disk", qos: .utility)
-    var selectedTask = 0
-    var newNumbers = [7, 14, 21]
-
+    /// 模拟页已经去掉；旧版本存下的模拟记录照样读进来、迁移时原样写回，不丢数据
     private typealias Inbox = LocalProfile.Inbox
     @ObservationIgnored private var checkedIssue = 0
     @ObservationIgnored private var inboxNeedsRetry = false
@@ -305,7 +278,6 @@ final class Model {
         tailCache = nil
     }
     private var clock: Task<Void, Never>?   // 视图不读它，不会引起刷新
-    @ObservationIgnored private var simClock: Task<Void, Never>?
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private var refreshRequested = true
@@ -357,7 +329,6 @@ final class Model {
         checkedIssue = inbox?.issue ?? max(legacy.issue, migrate ? store.integer(forKey: "simCheckedIssueV1") : 0)
         var seenMessages = Set<UUID>()
         messages = (inbox?.messages ?? legacy.messages).filter { seenMessages.insert($0.id).inserted }
-        selectedTask = tasks.first?.id ?? 0
         profile = local
         if !local.migrated, local.save("stars", starred, onlyIfMissing: true),
            local.saveSimulation(simulation),
@@ -472,14 +443,6 @@ final class Model {
                     self?.pollIfNeeded()
                 }
                 try? await Task.sleep(for: self?.nextTick() ?? .seconds(1))
-            }
-        }
-        simClock = Task { [weak self] in
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(4))
-                guard !Task.isCancelled, let self else { return }
-                guard self.loggedIn, UIApplication.shared.applicationState == .active else { continue }
-                self.runSimulation()
             }
         }
     }
@@ -803,15 +766,6 @@ final class Model {
         go(tab: .analysis)
     }
 
-    /// 带着这组号码去模拟页并打开「开始模拟」
-    func simulate(_ nums: [Int]) {
-        guard sheet == nil else { return }
-        newNumbers = nums
-        if screen != .tabs { screen = .tabs }
-        if tab != .sim { tab = .sim }
-        open(.simNew)
-    }
-
     // MARK: 收藏
 
     func toggleStar(_ nums: [Int]? = nil) {
@@ -835,65 +789,13 @@ final class Model {
         Haptics.light()
     }
 
-    // MARK: 模拟
+    // MARK: 日期
 
     nonisolated static func dayKey(_ date: Date, timeZone: TimeZone = .current) -> String {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = timeZone
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
-    }
-
-    var task: SimTask? { tasks.first { $0.id == selectedTask } ?? tasks.first }
-
-    private func runSimulation() {
-        var list = tasks
-        var change = Decimal.zero
-        var played = false
-        var hits: [[Int]] = []
-        for i in list.indices where list[i].running && !list[i].ended {
-            let t = list[i]
-            let hit = t.nums.allSatisfy { Int.random(in: 0..<1000) < ways($0) }   // 每一关各开一次
-            let delta = hit ? t.stake * (oddsOf(t.nums) - 1) : -t.stake
-            list[i].done += 1
-            list[i].profit += delta
-            if list[i].ended { list[i].running = false }
-            change += delta
-            played = true
-            if hit { hits.append(t.nums) }
-        }
-        guard played else { return }
-        var totals = ledger
-        totals[Model.dayKey(Date()), default: 0] += change
-        guard saveTasksInBackground(list, ledger: totals) else { return }
-        for numbers in hits {
-            show("\(joinCode(numbers)) 全部中了")
-            Haptics.success()
-        }
-    }
-
-    /// 同一组号码只有一个任务，再次开始就用新设置重新跑
-    func startTask(stake: Decimal, rounds: Int) {
-        guard sheet == .simNew else { return }
-        let nums = newNumbers
-        guard (1...3).contains(nums.count), nums.allSatisfy({ (0...27).contains($0) }),
-              (1...1000).contains(rounds), stake >= 0.5, stake <= 10000, stake.isFinite else { return }
-        var list = tasks
-        if let i = tasks.firstIndex(where: { $0.nums == nums }) {
-            list[i] = SimTask(id: tasks[i].id, nums: nums, total: rounds, stake: stake)
-            guard saveTasks(list) else { return }
-            selectedTask = tasks[i].id
-            show("\(joinCode(nums)) 重新开始")
-        } else {
-            let used = Set(tasks.map(\.id))
-            var id = 1
-            while used.contains(id) { id += 1 }
-            list.append(SimTask(id: id, nums: nums, total: rounds, stake: stake))
-            guard saveTasks(list) else { return }
-            selectedTask = id
-            show("\(joinCode(nums)) 开始模拟")
-        }
-        close()
     }
 
     // MARK: 账号（只存在本机）
@@ -988,9 +890,8 @@ final class Model {
         loggedIn = name != "login" && name != "reg"
         registering = name == "reg"
         seconds = 74
-        let tabs: [String: Tab] = ["home": .home, "period": .home, "miss": .miss, "cond": .cond, "filter": .cond,
-                                   "ana": .analysis, "count": .analysis, "keypad": .analysis, "sim": .sim,
-                                   "simtask": .sim, "simnew": .sim, "simedit": .sim, "calendar": .sim]
+        let tabs: [String: Tab] = ["home": .home, "period": .home, "cond": .cond, "filter": .cond,
+                                   "ana": .analysis, "count": .analysis, "keypad": .analysis]
         if let t = tabs[name] { tab = t }
         if name == "cond3" { tab = .cond; condKind = 2 }
         if name == "condtail" { tab = .cond; condTail = true }
@@ -998,7 +899,6 @@ final class Model {
         if name == "anatail" { tab = .analysis; tail = 37 }
         if ["anachart", "anarecs", "record", "records"].contains(name) { tab = .analysis; segment = 1; numbers = [13, 14, 15]; slot = 0 }
         if name == "record" { record = Occurrence(seq: nil, issue: 100, gap: 3, percent: 0); sheet = .record }
-        if name == "records" { sheet = .records }
         count = 100; period = 20; records = 20; filter = nil; condDir = -1
         offline = name == "offline"
         loading = name == "loading"
@@ -1011,11 +911,9 @@ final class Model {
                         Message(title: "系统消息", detail: "消息中心已支持分类查看")]
         }
         let sheets: [String: Sheet] = ["period": .period, "count": .count, "keypad": .keypad, "filter": .filter,
-                                       "simnew": .simNew, "simedit": .simEdit, "calendar": .calendar]
+                                       "records": .records]
         if let s = sheets[name] { sheet = s }
-        starred = name == "sim" ? [] : ["03 15", "04 07", "07 07 07"]
-        simulation.tasks = ["simtask", "simedit"].contains(name) ? [SimTask(id: 1, nums: [7, 14, 21], done: 12, total: 50, stake: 0.5, profit: -6)] : []
-        selectedTask = 1
+        starred = ["03 15", "04 07", "07 07 07"]
         return true
     }
     #endif
