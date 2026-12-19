@@ -77,6 +77,14 @@ final class Interactions: XCTestCase {
         }
     }
 
+    @MainActor func testHomeMissOpensAnalysis() {
+        let app = launch("home")
+        let ball = app.buttons["miss-13"]
+        XCTAssertTrue(ball.waitForExistence(timeout: 8))
+        ball.tap()
+        XCTAssertTrue(app.staticTexts["分析"].firstMatch.waitForExistence(timeout: 3))
+    }
+
     @MainActor func testMessageDeleteAndRead() {
         let app = launch("msg")
         let row = app.staticTexts["0315 收藏开奖"]
@@ -141,7 +149,7 @@ final class Interactions: XCTestCase {
     }
 
     @MainActor func testCounterPanels() {
-        for (scene, option) in [("period", "50"), ("count", "0")] {
+        for (scene, option) in [("records", "50"), ("count", "0")] {
             let app = launch(scene)
             let tile = app.buttons["counter-" + option]
             XCTAssertTrue(tile.waitForExistence(timeout: 5))

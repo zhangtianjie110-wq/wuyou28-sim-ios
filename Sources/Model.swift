@@ -149,7 +149,7 @@ enum DrawTiming {
     }
 }
 
-enum Sheet: Equatable { case period, count, keypad, filter, records, record }
+enum Sheet: Equatable { case count, keypad, filter, records, record }
 enum Screen: Equatable { case tabs, messages }
 enum Tab: Int, CaseIterable {
     case home, cond, analysis
@@ -194,7 +194,6 @@ final class Model {
     nonisolated static let rollStagger = 0.12
     var rolling: Draw?
     var landed: Int?
-    var period: Int = load("period", 20) { didSet { save("period", period) } }
     var count: Int = load("count", 100) { didSet { save("count", count) } }   // 0 = 全部
 
     var segment = 3
@@ -890,7 +889,7 @@ final class Model {
         loggedIn = name != "login" && name != "reg"
         registering = name == "reg"
         seconds = 74
-        let tabs: [String: Tab] = ["home": .home, "period": .home, "cond": .cond, "filter": .cond,
+        let tabs: [String: Tab] = ["home": .home, "cond": .cond, "filter": .cond,
                                    "ana": .analysis, "count": .analysis, "keypad": .analysis]
         if let t = tabs[name] { tab = t }
         if name == "cond3" { tab = .cond; condKind = 2 }
@@ -899,7 +898,7 @@ final class Model {
         if name == "anatail" { tab = .analysis; tail = 37 }
         if ["anachart", "anarecs", "record", "records"].contains(name) { tab = .analysis; segment = 1; numbers = [13, 14, 15]; slot = 0 }
         if name == "record" { record = Occurrence(seq: nil, issue: 100, gap: 3, percent: 0); sheet = .record }
-        count = 100; period = 20; records = 20; filter = nil; condDir = -1
+        count = 100; records = 20; filter = nil; condDir = -1
         offline = name == "offline"
         loading = name == "loading"
         late = name == "late"
@@ -910,7 +909,7 @@ final class Model {
             messages = [Message(code: "0315", title: "0315 收藏开奖", detail: "03 - 15"),
                         Message(title: "系统消息", detail: "消息中心已支持分类查看")]
         }
-        let sheets: [String: Sheet] = ["period": .period, "count": .count, "keypad": .keypad, "filter": .filter,
+        let sheets: [String: Sheet] = ["count": .count, "keypad": .keypad, "filter": .filter,
                                        "records": .records]
         if let s = sheets[name] { sheet = s }
         starred = ["03 15", "04 07", "07 07 07"]
