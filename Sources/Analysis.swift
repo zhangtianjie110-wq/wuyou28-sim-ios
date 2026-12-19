@@ -26,6 +26,9 @@ struct AnalysisView: View {
             .padding(.bottom, bottomSpace + 16)
         }
         .scrollIndicators(.hidden)
+        #if DEBUG
+        .defaultScrollAnchor(Model.shotScene == "anarecs" ? .bottom : .top)
+        #endif
     }
 
     /// 看尾数条件时多一个「尾数」；点一串/二串/三串回到号码

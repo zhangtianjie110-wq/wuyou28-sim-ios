@@ -112,6 +112,9 @@ struct GapChart: View {
                     .onEnded { ended($0, p) })
         }
         .onDisappear { hold?.cancel(); hide?.cancel(); stopGlide(); drift = nil; touch = nil }
+        #if DEBUG
+        .onAppear { if Model.shotScene == "anachart" { selected = max(0, data.count - 9) } }
+        #endif
     }
 
     // MARK: 手势

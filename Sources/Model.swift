@@ -370,11 +370,15 @@ final class Model {
         #if DEBUG
         if applyShot() {
             var random = Seeded(state: 28)
+            // 分析和条件的截图多给一段历史，出现记录和尾数才有内容；期号和历史条数对得上
+            let extra = Model.longShot ? 30_000 : 0
+            let older = (0..<extra).map { _ in UInt8((0..<3).reduce(0) { total, _ in total + Int.random(in: 0...9, using: &random) }) }
+            let newest = extra > 0 ? extra + 100 : 3_651_286
             draws = (0..<100).map { offset in
-                Draw(issue: 3_651_286 - offset, minutes: 580 - offset * 5 / 2,
+                Draw(issue: newest - offset, minutes: 580 - offset * 5 / 2,
                      digits: (0..<3).map { _ in Int.random(in: 0...9, using: &random) })
             }
-            history.append(Data(draws.reversed().map { UInt8($0.sum) }))
+            history.append(Data(older) + Data(draws.reversed().map { UInt8($0.sum) }))
             if record != nil { record = occurrences(analysisStats(), limit: records).dropFirst().first }
             return
         }
@@ -967,6 +971,16 @@ final class Model {
 
     #if DEBUG
     /// 打包时给每个页面截图用
+    /// 截图场景名（-shot 后面那个），没在截图就是 nil
+    static let shotScene: String? = {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "-shot"), i + 1 < args.count else { return nil }
+        return args[i + 1]
+    }()
+    static var longShot: Bool {
+        ["cond", "cond3", "condtail", "condsearch", "anachart", "anarecs", "anatail", "record", "records"].contains(shotScene ?? "")
+    }
+
     private func applyShot() -> Bool {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-shot"), i + 1 < args.count else { return false }
@@ -982,8 +996,9 @@ final class Model {
         if name == "condtail" { tab = .cond; condTail = true }
         if name == "condsearch" { tab = .cond; condSearching = true; condQuery = "0315" }
         if name == "anatail" { tab = .analysis; tail = 37 }
-        if name == "record" { tab = .analysis; record = Occurrence(seq: nil, issue: 100, gap: 3, percent: 0); sheet = .record }
-        if name == "records" { tab = .analysis; sheet = .records }
+        if ["anachart", "anarecs", "record", "records"].contains(name) { tab = .analysis; segment = 1; numbers = [13, 14, 15]; slot = 0 }
+        if name == "record" { record = Occurrence(seq: nil, issue: 100, gap: 3, percent: 0); sheet = .record }
+        if name == "records" { sheet = .records }
         count = 100; period = 20; records = 20; filter = nil; condDir = -1
         offline = name == "offline"
         loading = name == "loading"
