@@ -331,6 +331,57 @@ extension LiveFeed {
         precondition(!damaged.writeInbox([], issue: 10005))
     }
 
+
+    /// 打印主要计算在 3,520,000 期真实规模数据上的耗时（不设门槛，只记录）
+    static func benchmark(_ root: URL) async throws {
+        var state: UInt64 = 28
+        func digit() -> Int { state = state &* 6364136223846793005 &+ 1442695040888963407; return Int((state >> 33) % 10) }
+        let total = 3_520_000
+        let values = Data((0..<total).map { _ in UInt8(digit() + digit() + digit()) })
+        let clock = ContinuousClock()
+        func time<T>(_ label: String, _ work: () throws -> T) rethrows -> T {
+            var result: T?
+            let elapsed = try clock.measure { result = try work() }
+            print(String(format: "BENCH %-28@ %8.1f ms", label as NSString, Double(elapsed.components.attoseconds) / 1e15 + Double(elapsed.components.seconds) * 1000))
+            return result!
+        }
+        var index = HistoryIndex()
+        time("build index (all)") { index.append(values) }
+        _ = time("tailSummaries") { index.tailSummaries() }
+        _ = time("tailStats 3->7") { index.tailStats(3, 7) }
+        _ = time("stats [13]") { index.stats([13]) }
+        _ = time("stats [3 13]") { index.stats([3, 13]) }
+        _ = time("misses") { index.misses() }
+        let model = Model()
+        model.append(values)
+        model.condKind = 1
+        _ = time("allConditions 二串 (cold)") { model.allConditions() }
+        model.condKind = 2
+        _ = time("allConditions 三串 (cold)") { model.allConditions() }
+        var filter = CondFilter()
+        filter.shareP = 50
+        _ = time("conditionCount share50") { model.conditionCount(filter) }
+        filter = CondFilter(); filter.curLo = 1.5
+        _ = time("conditionCount cur>=1.5") { model.conditionCount(filter) }
+        var copy = index
+        time("append 1 draw (shared copy)") { copy.append(Data([13])) }
+        let recent = (0..<100).map { offset -> Draw in
+            let sum = Int(values[total - offset - 1])
+            return Draw(issue: total - offset, minutes: offset, digits: [min(9, sum), min(9, max(0, sum - 9)), max(0, sum - 18)])
+        }
+        let folder = root.appending(path: "bench")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let feed = LiveFeed(origin: URL(string: "https://example.invalid")!, directory: folder) { _ in
+            try JSONEncoder().encode(Snapshot(after: 0, last: total, sums: values, recent: recent, seconds: 60))
+        }
+        let start = clock.now
+        _ = try await feed.refresh(verifyRecent: false)
+        print("BENCH first download+index+save  \(clock.now - start)")
+        let reopen = clock.now
+        _ = await LiveFeed(origin: URL(string: "https://example.invalid")!, directory: folder).cached()
+        print("BENCH cold start cache load      \(clock.now - reopen)")
+    }
+
     static func main() async throws {
         let suite = "sim-check-" + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -395,6 +446,7 @@ extension LiveFeed {
         precondition(initial.index.summary([27, 0]).count == (total - 1) / 28 && initial.index.summary([27]).current == total % 28)
         let fromDisk = await LiveFeed(origin: URL(string: "https://example.invalid")!, directory: root).cached()
         precondition(fromDisk?.index.sums == initial.index.sums && fromDisk?.recent == initial.recent)
+        try await benchmark(root)
         print("Native candidate checks passed")
     }
 }
