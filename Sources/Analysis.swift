@@ -50,7 +50,7 @@ struct AnalysisView: View {
                 // 尾数条件的号码在条件页「尾数」里换
                 ForEach(Array([tail / 10, tail % 10].enumerated()), id: \.offset) { _, d in
                     Button {
-                        model.condTail = true
+                        model.condTail = true; model.condFav = false
                         model.condSearching = false
                         model.go(tab: .cond)
                     } label: {

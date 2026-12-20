@@ -105,6 +105,24 @@ extension Model {
         return "\(historyRevision)-\(condKind)-\(condSearching)-\(condFirst ?? -1)-\(condQuery)-\(f)"
     }
 
+    /// 「收藏」标签：全部收藏（组合、单个和值、尾数），按遗漏倍数排序
+    func favoriteConditions() -> [FavItem] {
+        let tails = starred.contains { $0.hasPrefix("尾") } ? tailItems() : []
+        let list: [FavItem] = starred.compactMap { key in
+            if key.hasPrefix("尾") {
+                guard let t = Int(key.dropFirst()), tails.indices.contains(t) else { return nil }
+                return FavItem(key: key, text: "\(t / 10)\(t % 10)", nums: [], tail: t,
+                               multiple: Double(tails[t].current) / 100)
+            }
+            let nums = parseKey(key)
+            guard !nums.isEmpty, ConditionCatalog.includes(nums) else { return nil }
+            let c = condition(nums)
+            return FavItem(key: key, text: c.id, nums: nums, tail: nil, multiple: c.multiple)
+        }
+        let ranked = list.sorted { $0.multiple > $1.multiple }
+        return condDir < 0 ? ranked : Array(ranked.reversed())
+    }
+
     var condListKey: String { "\(rankingKey)-\(condDir)-\(favoriteRevision)" }
 
     func allConditions() -> [Condition] {
@@ -148,6 +166,16 @@ extension Model {
     }
 }
 
+/// 收藏标签里的一格
+struct FavItem: Identifiable {
+    let key: String
+    let text: String        // 条件编号，单个和值是两位数，尾数是 ab
+    let nums: [Int]
+    let tail: Int?
+    let multiple: Double
+    var id: String { key }
+}
+
 struct ConditionsView: View {
     @Environment(Model.self) private var model
     let bottomSpace: CGFloat
@@ -157,13 +185,19 @@ struct ConditionsView: View {
         VStack(spacing: 10) {
             header
             if !model.condSearching {
-                SegmentBar(items: ["二串", "三串", "尾数"], selected: model.condTail ? 2 : max(0, min(1, model.condKind - 1))) { i in
+                SegmentBar(items: ["二串", "三串", "尾数", "收藏"],
+                           selected: model.condFav ? 3 : model.condTail ? 2 : max(0, min(1, model.condKind - 1))) { i in
+                    model.condFav = i == 3
                     model.condTail = i == 2
                     if i < 2 { model.condKind = i + 1 }
                 }
                 .padding(.horizontal, 16)
             }
-            if model.condTail && !model.condSearching {
+            if model.condFav && !model.condSearching {
+                FavGrid(items: model.favoriteConditions(), model: model) { f in
+                    if let t = f.tail { model.analyseTail(t) } else { model.analyse(f.nums) }
+                }
+            } else if model.condTail && !model.condSearching {
                 TailGrid(items: model.tailItems(), dir: model.condDir) { model.analyseTail($0) }
             } else {
                 if !model.condSearching { firstPicker }
@@ -327,6 +361,49 @@ private struct CondGrid: View, Equatable {
                 .scrollIndicators(.hidden)
                 .scrollDismissesKeyboard(.immediately)
                 .id(place)
+            }
+        }
+    }
+}
+
+/// 收藏：分析页点星标、条件长按收藏的都在这里；长按可以取消收藏
+private struct FavGrid: View {
+    let items: [FavItem]
+    let model: Model
+    let pick: (FavItem) -> Void
+    var body: some View {
+        GridCard {
+            if items.isEmpty {
+                VStack(spacing: 8) {
+                    Icon("ic-star", 34).foregroundStyle(Theme.muted)
+                    Text("还没有收藏").font(.system(size: 15, weight: .bold))
+                    Text("长按条件，或在分析页点星标收藏").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                }
+                .padding(.top, 60)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            } else {
+                ScrollView {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
+                        ForEach(items) { f in
+                            let cell = CondCell(text: f.text, multiple: f.multiple, font: f.tail != nil ? 15 : f.text.count > 4 ? 9 : 12)
+                                .onTapGesture { pick(f) }
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityIdentifier("fav-" + f.key)
+                            if f.tail == nil {
+                                cell.comboMenu(f.nums, model: model)
+                            } else {
+                                cell.contextMenu {
+                                    Button { model.toggleStar(key: f.key) } label: {
+                                        Label("取消收藏", systemImage: "star.slash")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                }
+                .scrollIndicators(.hidden)
             }
         }
     }

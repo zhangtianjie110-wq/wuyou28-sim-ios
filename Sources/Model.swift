@@ -181,6 +181,7 @@ final class Model {
 
     var condKind = 1             // 1 二串 2 三串（搜索时按 0 全部来找）
     var condTail = false         // 条件页在「尾数」标签
+    var condFav = false          // 条件页在「收藏」标签
     var condSearching = false    // 条件页标题行展开成搜索框
     var condFirst: Int?
     var condQuery = ""
@@ -720,7 +721,10 @@ final class Model {
     // MARK: 收藏
 
     func toggleStar(_ nums: [Int]? = nil) {
-        let key = nums.map(joinKey) ?? self.key
+        toggleStar(key: nums.map(joinKey) ?? self.key)
+    }
+
+    func toggleStar(key: String) {
         let removing = starred.contains(key)
         var updated = starred
         var starts = favoriteStarts
