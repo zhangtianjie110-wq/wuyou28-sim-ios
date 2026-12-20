@@ -103,6 +103,13 @@ private struct LockScreenView: View {
                     EmptyView()
                 }
                 .progressViewStyle(.linear).tint(blue)
+            case .stale:
+                HStack(alignment: .firstTextBaseline) {
+                    Text("第 \(String(state.issue)) 期").font(.system(size: 13.5, weight: .bold)).foregroundStyle(ink)
+                    Spacer()
+                    Text("打开 App 查看最新").font(.system(size: 13)).foregroundStyle(muted)
+                }
+                Balls(digits: state.digits, size: 46)
             case .late:
                 Image(systemName: "clock").font(.system(size: 30)).foregroundStyle(orange)
                 Text("开奖结果延迟").font(.system(size: 18, weight: .bold)).foregroundStyle(ink)
@@ -123,7 +130,8 @@ private struct LockScreenView: View {
 struct DrawLiveActivity: Widget {
     private func displayState(_ context: ActivityViewContext<DrawActivityAttributes>) -> DrawState {
         var state = context.state
-        if context.isStale { state.phase = .late }
+        // 锁屏期间 App 不能联网，服务器也不推送，过了时间只说明锁屏没刷新，不代表开奖延迟
+        if context.isStale && state.phase == .normal { state.phase = .stale }
         return state
     }
 
@@ -151,6 +159,12 @@ struct DrawLiveActivity: Widget {
                     case .normal:
                         Balls(digits: state.digits, size: 42, face: .white, number: hex(0x0a5fe0), caption: .white.opacity(0.65))
                             .padding(.top, 4)
+                    case .stale:
+                        VStack(spacing: 6) {
+                            Balls(digits: state.digits, size: 42, face: .white, number: hex(0x0a5fe0), caption: .white.opacity(0.65))
+                            Text("打开 App 查看最新").font(.system(size: 12)).foregroundStyle(.white.opacity(0.65))
+                        }
+                        .padding(.top, 4)
                     case .late:
                         Label("开奖结果延迟", systemImage: "clock").font(.system(size: 16, weight: .bold)).foregroundStyle(orange)
                     case .maintenance:
@@ -163,6 +177,7 @@ struct DrawLiveActivity: Widget {
             } compactTrailing: {
                 switch state.phase {
                 case .normal: Countdown(state: state, size: 14, color: hex(0x5a9dff)).frame(width: 42)
+                case .stale: Text("待更新").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.65))
                 case .late: Image(systemName: "clock").foregroundStyle(orange)
                 case .maintenance: Image(systemName: "wrench").foregroundStyle(orange)
                 }
