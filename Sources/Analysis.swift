@@ -111,7 +111,7 @@ struct AnalysisView: View {
         }
     }
 
-    /// 出现记录：七列号码球，球里是百分比（间隔 ÷ 赔率），右上角是第几次；点一下看详情
+    /// 出现记录：七列号码球，球里是百分比（间隔 ÷ 赔率），当前那颗右上角有标记；第几次点开详情看
     private func records(_ s: Stats) -> some View {
         let list = model.occurrences(s, limit: model.records)
         return VStack(spacing: 6) {
@@ -150,14 +150,18 @@ struct RecordBall: View {
             .padding(.top, 6)
             .frame(maxWidth: .infinity)
             .overlay(alignment: .topTrailing) {
-                Text(occurrence.seq.map(String.init) ?? "当前")
-                    .font(.system(size: 8, weight: .heavy)).monospacedDigit()
-                    .foregroundStyle(current ? Color.white : Color(0x3b3f4c, 0xf2f3f5))
-                    .padding(.horizontal, 4).frame(minWidth: 20).frame(height: 13)
-                    .background(current ? Theme.blue : Theme.white, in: Capsule())
-                    .shadow(color: .black.opacity(0.15), radius: 2, y: 1.5)
-                    .offset(x: 2, y: 1)
+                // 序号不在球上显示，点开弹窗里有；只给「当前」那颗加标记
+                if current {
+                    Text("当前")
+                        .font(.system(size: 8, weight: .heavy))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 4).frame(minWidth: 20).frame(height: 13)
+                        .background(Theme.blue, in: Capsule())
+                        .shadow(color: .black.opacity(0.15), radius: 2, y: 1.5)
+                        .offset(x: 2, y: 1)
+                }
             }
+            .accessibilityLabel(current ? "当前 \(occurrence.percent)%" : "第 \(occurrence.seq ?? 0) 次 \(occurrence.percent)%")
     }
 }
 
