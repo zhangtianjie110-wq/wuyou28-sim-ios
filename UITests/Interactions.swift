@@ -9,33 +9,15 @@ final class Interactions: XCTestCase {
         return app
     }
 
-    @MainActor func testRegistrationRoundTrip() {
+    /// 登录页只有登录，没有注册入口
+    @MainActor func testLoginPageHasNoRegistration() {
         let app = launch("login")
-        let register = app.buttons["免费注册"]
-        XCTAssertTrue(register.waitForExistence(timeout: 5))
-        register.tap()
-        let back = app.buttons["去登录"]
-        XCTAssertTrue(back.waitForExistence(timeout: 3))
-        back.tap()
-        XCTAssertTrue(app.buttons["登录"].waitForExistence(timeout: 3))
-    }
-
-    @MainActor func testForgotPasswordKeepsLoginAvailable() {
-        let app = launch("login")
-        let forgot = app.buttons["忘记密码？"]
-        XCTAssertTrue(forgot.waitForExistence(timeout: 5))
-        forgot.tap()
-        XCTAssertTrue(app.staticTexts["离线版无法找回密码，请勿卸载以免丢失数据"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["登录"].waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["免费注册"].exists)
+        XCTAssertFalse(app.buttons["忘记密码？"].exists)
+        app.buttons["登录"].tap()
+        XCTAssertTrue(app.staticTexts["请输入账号和密码"].waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["登录"].isHittable)
-    }
-
-    @MainActor func testEmptyRegistrationStaysOnForm() {
-        let app = launch("reg")
-        let submit = app.buttons["注册"]
-        XCTAssertTrue(submit.waitForExistence(timeout: 5))
-        submit.tap()
-        XCTAssertTrue(app.staticTexts["请设置账号"].waitForExistence(timeout: 3))
-        XCTAssertTrue(app.buttons["去登录"].exists)
     }
 
     @MainActor func testReadAllClosesSwipeWithoutDeleting() {
@@ -182,32 +164,15 @@ final class Interactions: XCTestCase {
         field.typeText(text)
     }
 
-    /// 注册 → 各种错误提示 → 注册成功 → 输错密码 → 登录进首页
-    @MainActor func testRegisterAndLogin() {
+    /// 网页版账号登录：输错密码看到服务器的提示，输对进首页（截图模式用不联网的假服务器）
+    @MainActor func testWebAccountLogin() {
         let app = launch("login")
-        let name = "t" + String(Int(Date().timeIntervalSince1970) % 1_000_000)
-        XCTAssertTrue(app.buttons["免费注册"].waitForExistence(timeout: 5))
-        app.buttons["免费注册"].tap()
-        let newName = app.textFields["请设置账号"]
-        XCTAssertTrue(newName.waitForExistence(timeout: 3))
-        type(newName, name)
-        type(app.secureTextFields["请设置密码"], "123")
-        type(app.secureTextFields["请再次输入密码"], "123")
-        app.buttons["注册"].tap()
-        XCTAssertTrue(toast(app, "密码至少 6 位"))
-        type(app.secureTextFields["请设置密码"], "123456")
-        type(app.secureTextFields["请再次输入密码"], "654321")
-        app.buttons["注册"].tap()
-        XCTAssertTrue(toast(app, "两次输入的密码不一致"))
-        type(app.secureTextFields["请再次输入密码"], "123456")
-        app.buttons["注册"].tap()
-        XCTAssertTrue(app.staticTexts["注册成功，请登录"].waitForExistence(timeout: 8))
-        XCTAssertTrue(app.buttons["登录"].waitForExistence(timeout: 3))
-        type(app.textFields["请输入账号"], name)
-        type(app.secureTextFields["请输入密码"], "000000")
+        XCTAssertTrue(app.buttons["登录"].waitForExistence(timeout: 5))
+        type(app.textFields["请输入账号"], "Demo01")
+        type(app.secureTextFields["请输入密码"], "wrongpass123")
         app.buttons["登录"].tap()
-        XCTAssertTrue(app.staticTexts["账号或密码不对"].waitForExistence(timeout: 8))
-        type(app.secureTextFields["请输入密码"], "123456")
+        XCTAssertTrue(app.staticTexts["账号或密码不正确"].waitForExistence(timeout: 8))
+        type(app.secureTextFields["请输入密码"], "demo1234567")
         app.buttons["登录"].tap()
         XCTAssertTrue(app.tabBars.buttons["条件"].waitForExistence(timeout: 8))
     }
