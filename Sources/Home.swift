@@ -183,10 +183,10 @@ struct HomeView: View {
         .padding(.top, 18).padding(.bottom, 16)
     }
 
-    /// 最近 20 期和值，最新一期是蓝球；点一下去分析这个和值
+    /// 最近 30 期和值（3 行 × 10 个），最新一期是蓝球；点一下去分析这个和值
     private var sums: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 10), spacing: 12) {
-            ForEach(Array(model.draws.prefix(20).enumerated()), id: \.element.id) { i, d in
+            ForEach(Array(model.draws.prefix(30).enumerated()), id: \.element.id) { i, d in
                 Button {
                     Haptics.selection()
                     model.analyse([d.sum])

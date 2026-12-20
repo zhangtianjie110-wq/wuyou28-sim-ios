@@ -117,7 +117,7 @@ final class Interactions: XCTestCase {
         let record = app.descendants(matching: .any)["record-current"].firstMatch
         for _ in 0..<4 where !record.isHittable { app.swipeUp() }
         record.tap()
-        XCTAssertTrue(app.staticTexts["下一期内容"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["下一期和值"].waitForExistence(timeout: 3))
     }
 
     @MainActor func testSinglePageConditions() {

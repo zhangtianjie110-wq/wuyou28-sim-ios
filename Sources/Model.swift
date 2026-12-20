@@ -182,6 +182,7 @@ final class Model {
 
     var condKind = 1             // 1 二串 2 三串（搜索时按 0 全部来找）
     var condTail = false         // 条件页在「尾数」标签
+    var condFav = false          // 条件页在「收藏」标签
     var condSearching = false    // 条件页标题行展开成搜索框
     var condFirst: Int?
     var condQuery = ""
@@ -692,7 +693,7 @@ final class Model {
         return result
     }
 
-    /// 出现记录：当前遗漏排第一，后面是最近 limit 次开出，按百分比（间隔 ÷ 赔率）从高到低
+    /// 出现记录：当前遗漏排第一，后面是最近 limit 次开出，按出现顺序从新到旧
     func occurrences(_ s: Stats, limit: Int) -> [Occurrence] {
         let odds = analysisOdds
         func percent(_ gap: Int) -> Int { Int((Double(gap) / odds * 100).rounded()) }
@@ -705,7 +706,7 @@ final class Model {
             issue -= gap
             seq -= 1
         }
-        return [list[0]] + list.dropFirst().sorted { $0.percent != $1.percent ? $0.percent > $1.percent : $0.issue > $1.issue }
+        return list
     }
 
     var latestIssue: Int { history.sums.count }
@@ -753,7 +754,10 @@ final class Model {
     // MARK: 收藏
 
     func toggleStar(_ nums: [Int]? = nil) {
-        let key = nums.map(joinKey) ?? self.key
+        toggleStar(key: nums.map(joinKey) ?? self.key)
+    }
+
+    func toggleStar(key: String) {
         let removing = starred.contains(key)
         var updated = starred
         var starts = favoriteStarts
@@ -855,7 +859,7 @@ final class Model {
         return args[i + 1]
     }()
     static var longShot: Bool {
-        ["cond", "cond3", "condtail", "condsearch", "anachart", "anarecs", "anatail", "record", "records"].contains(shotScene ?? "")
+        ["cond", "cond3", "condtail", "condfav", "condsearch", "anachart", "anarecs", "anatail", "record", "records"].contains(shotScene ?? "")
     }
 
     private func applyShot() -> Bool {
@@ -870,6 +874,7 @@ final class Model {
         if let t = tabs[name] { tab = t }
         if name == "cond3" { tab = .cond; condKind = 2 }
         if name == "condtail" { tab = .cond; condTail = true }
+        if name == "condfav" { tab = .cond; condFav = true }
         if name == "condsearch" { tab = .cond; condSearching = true; condQuery = "0315" }
         if name == "anatail" { tab = .analysis; tail = 37 }
         if ["anachart", "anarecs", "record", "records"].contains(name) { tab = .analysis; segment = 1; numbers = [13, 14, 15]; slot = 0 }
@@ -888,7 +893,7 @@ final class Model {
         let sheets: [String: Sheet] = ["count": .count, "keypad": .keypad, "filter": .filter,
                                        "records": .records]
         if let s = sheets[name] { sheet = s }
-        starred = ["03 15", "04 07", "07 07 07"]
+        starred = ["03 15", "04 07", "07 07 07", "13", "尾37"]
         return true
     }
     #endif
