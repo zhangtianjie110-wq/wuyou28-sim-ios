@@ -105,24 +105,6 @@ extension Model {
         return "\(historyRevision)-\(condKind)-\(condSearching)-\(condFirst ?? -1)-\(condQuery)-\(f)"
     }
 
-    /// 「收藏」标签：全部收藏（组合、单个和值、尾数），按遗漏倍数排序
-    func favoriteConditions() -> [FavItem] {
-        let tails = starred.contains { $0.hasPrefix("尾") } ? tailItems() : []
-        let list: [FavItem] = starred.compactMap { key in
-            if key.hasPrefix("尾") {
-                guard let t = Int(key.dropFirst()), tails.indices.contains(t) else { return nil }
-                return FavItem(key: key, text: "\(t / 10)\(t % 10)", nums: [], tail: t,
-                               multiple: Double(tails[t].current) / 100)
-            }
-            let nums = parseKey(key)
-            guard !nums.isEmpty, ConditionCatalog.includes(nums) else { return nil }
-            let c = condition(nums)
-            return FavItem(key: key, text: c.id, nums: nums, tail: nil, multiple: c.multiple)
-        }
-        let ranked = list.sorted { $0.multiple > $1.multiple }
-        return condDir < 0 ? ranked : Array(ranked.reversed())
-    }
-
     var condListKey: String { "\(rankingKey)-\(condDir)-\(favoriteRevision)" }
 
     func allConditions() -> [Condition] {
@@ -164,16 +146,6 @@ extension Model {
             }
         }
     }
-}
-
-/// 收藏标签里的一格
-struct FavItem: Identifiable {
-    let key: String
-    let text: String        // 条件编号，单个和值是两位数，尾数是 ab
-    let nums: [Int]
-    let tail: Int?
-    let multiple: Double
-    var id: String { key }
 }
 
 struct ConditionsView: View {
@@ -447,5 +419,36 @@ private struct TailGrid: View {
             .scrollIndicators(.hidden)
             .id(dir)
         }
+    }
+}
+
+/// 收藏标签里的一格
+struct FavItem: Identifiable {
+    let key: String
+    let text: String        // 条件编号，单个和值是两位数，尾数是 ab
+    let nums: [Int]
+    let tail: Int?
+    let multiple: Double
+    var id: String { key }
+}
+
+// 收藏标签要用尾数统计，放在检查脚本截取的范围外面
+extension Model {
+    /// 「收藏」标签：全部收藏（组合、单个和值、尾数），按遗漏倍数排序
+    func favoriteConditions() -> [FavItem] {
+        let tails = starred.contains { $0.hasPrefix("尾") } ? tailItems() : []
+        let list: [FavItem] = starred.compactMap { key in
+            if key.hasPrefix("尾") {
+                guard let t = Int(key.dropFirst()), tails.indices.contains(t) else { return nil }
+                return FavItem(key: key, text: "\(t / 10)\(t % 10)", nums: [], tail: t,
+                               multiple: Double(tails[t].current) / 100)
+            }
+            let nums = parseKey(key)
+            guard !nums.isEmpty, ConditionCatalog.includes(nums) else { return nil }
+            let c = condition(nums)
+            return FavItem(key: key, text: c.id, nums: nums, tail: nil, multiple: c.multiple)
+        }
+        let ranked = list.sorted { $0.multiple > $1.multiple }
+        return condDir < 0 ? ranked : Array(ranked.reversed())
     }
 }
