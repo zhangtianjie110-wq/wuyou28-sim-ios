@@ -119,7 +119,9 @@ struct HomeView: View {
                                 .offset(x: 3, y: -3)
                         }
                     }
-            }.buttonStyle(PressStyle())
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel("消息中心")
         }
         .frame(height: 60).padding(.horizontal, 16)
     }

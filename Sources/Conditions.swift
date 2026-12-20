@@ -317,6 +317,9 @@ private struct CondGrid: View, Equatable {
                             CondCell(text: c.id, multiple: c.multiple, font: c.id.count > 4 ? 9 : 12)
                                 .onTapGesture { pick(c) }
                                 .comboMenu(c.nums, model: model)
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityIdentifier("cond-" + joinCode(c.nums))
                         }
                     }
                     .padding(.horizontal, 8).padding(.vertical, 6)
