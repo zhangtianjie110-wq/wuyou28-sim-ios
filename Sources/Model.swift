@@ -2,6 +2,7 @@ import SwiftUI
 import Observation
 import UserNotifications
 import Network
+import BackgroundTasks
 
 private extension UNAuthorizationStatus {
     var permitsAlerts: Bool { self == .authorized || self == .provisional || self == .ephemeral }
@@ -180,6 +181,7 @@ final class Model {
 
     var condKind = 1             // 1 二串 2 三串（搜索时按 0 全部来找）
     var condTail = false         // 条件页在「尾数」标签
+    var condFav = false          // 条件页在「收藏」标签
     var condSearching = false    // 条件页标题行展开成搜索框
     var condFirst: Int?
     var condQuery = ""
@@ -215,6 +217,9 @@ final class Model {
     var offline = false          // 断网页
     var loading = false          // 加载中
     var late = false             // 开奖结果延迟
+    /// 最近一次拿到的数据里服务器自己也认为本期已过点（倒计时为 0）。
+    /// 服务器已在倒数下一期、只是历史还没跟上时不算延迟；切到后台后清掉，回来要重新确认
+    private var serverOverdue = false
     var maintenance = 0          // 维护剩余秒数，0 = 没在维护
     var maintenanceEnd = "00:30" // 恢复开奖的时间
 
@@ -322,6 +327,8 @@ final class Model {
                 guard let self else { return }
                 if self.pendingWrite != nil || self.inboxNeedsRetry { self.flushMessages() }
                 self.trimStatistics()
+                self.serverOverdue = false
+                self.scheduleBackgroundRefresh()
             }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -426,7 +433,7 @@ final class Model {
             if maintenance != remaining { maintenance = remaining }
         } else if seconds != remaining { seconds = remaining }
         let expired = remaining == 0
-        let delayed = expired && DrawTiming.delayed(deadline: deadline, now: Date())
+        let delayed = expired && serverOverdue && DrawTiming.delayed(deadline: deadline, now: Date())
         if expired && !waitingForDraw && !late { refreshRequested = true }
         if late != delayed { late = delayed }
         let waiting = expired && !delayed
@@ -456,6 +463,7 @@ final class Model {
                 let sameIssue = update.recent.first?.issue == nil || update.recent.first?.issue == previous
                 deadline = DrawTiming.deadline(previous: deadline, received: update.deadline,
                                                sameIssue: sameIssue && update.maintenanceUntil == nil, now: now)
+                serverOverdue = update.deadline.timeIntervalSince(now) < 1
                 let remaining = max(0, Int(deadline.timeIntervalSinceNow.rounded(.up)))
                 if let resume = update.maintenanceUntil, maintenanceEnd != resume { maintenanceEnd = resume }
                 let maintenanceSeconds = update.maintenanceUntil == nil ? 0 : remaining
@@ -527,6 +535,32 @@ final class Model {
             }
         }
         if loading { armLoadWatchdog() }
+    }
+
+    // MARK: 后台刷新
+
+    /// 锁屏时 iOS 会不定时叫醒 App 一下（时间由系统决定），趁机拉一次最新开奖，更新锁屏和灵动岛
+    nonisolated static let refreshTaskID = "com.wuyou28.sim.refresh"
+
+    func scheduleBackgroundRefresh() {
+        guard loggedIn else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.refreshTaskID)
+        // 下一期开奖后 20 秒再来，系统只会更晚、不会更早
+        let next = deadline.addingTimeInterval(20)
+        request.earliestBeginDate = max(next, Date().addingTimeInterval(60))
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshTaskID)
+        do { try BGTaskScheduler.shared.submit(request) } catch { }
+    }
+
+    func backgroundRefresh() async {
+        defer { scheduleBackgroundRefresh() }
+        guard loggedIn else { return }
+        if polling == nil {
+            refreshRequested = true
+            pollIfNeeded()
+        }
+        await polling?.value
+        syncLockScreen()
     }
 
     /// “加载中”超过时限就取消这次请求，避免一直转圈；第一次超时自动重试，第二次进断网页
@@ -664,7 +698,7 @@ final class Model {
         return result
     }
 
-    /// 出现记录：当前遗漏排第一，后面是最近 limit 次开出，按百分比（间隔 ÷ 赔率）从高到低
+    /// 出现记录：当前遗漏排第一，后面是最近 limit 次开出，按出现顺序从新到旧
     func occurrences(_ s: Stats, limit: Int) -> [Occurrence] {
         let odds = analysisOdds
         func percent(_ gap: Int) -> Int { Int((Double(gap) / odds * 100).rounded()) }
@@ -677,7 +711,7 @@ final class Model {
             issue -= gap
             seq -= 1
         }
-        return [list[0]] + list.dropFirst().sorted { $0.percent != $1.percent ? $0.percent > $1.percent : $0.issue > $1.issue }
+        return list
     }
 
     var latestIssue: Int { history.sums.count }
@@ -725,7 +759,10 @@ final class Model {
     // MARK: 收藏
 
     func toggleStar(_ nums: [Int]? = nil) {
-        let key = nums.map(joinKey) ?? self.key
+        toggleStar(key: nums.map(joinKey) ?? self.key)
+    }
+
+    func toggleStar(key: String) {
         let removing = starred.contains(key)
         var updated = starred
         var starts = favoriteStarts
@@ -916,7 +953,7 @@ final class Model {
         return args[i + 1]
     }()
     static var longShot: Bool {
-        ["cond", "cond3", "condtail", "condsearch", "anachart", "anarecs", "anatail", "record", "records"].contains(shotScene ?? "")
+        ["cond", "cond3", "condtail", "condfav", "condsearch", "anachart", "anarecs", "anatail", "record", "records"].contains(shotScene ?? "")
     }
 
     private func applyShot() -> Bool {
@@ -930,6 +967,7 @@ final class Model {
         if let t = tabs[name] { tab = t }
         if name == "cond3" { tab = .cond; condKind = 2 }
         if name == "condtail" { tab = .cond; condTail = true }
+        if name == "condfav" { tab = .cond; condFav = true }
         if name == "condsearch" { tab = .cond; condSearching = true; condQuery = "0315" }
         if name == "anatail" { tab = .analysis; tail = 37 }
         if ["anachart", "anarecs", "record", "records"].contains(name) { tab = .analysis; segment = 1; numbers = [13, 14, 15]; slot = 0 }
@@ -948,7 +986,7 @@ final class Model {
         let sheets: [String: Sheet] = ["count": .count, "keypad": .keypad, "filter": .filter,
                                        "records": .records]
         if let s = sheets[name] { sheet = s }
-        starred = ["03 15", "04 07", "07 07 07"]
+        starred = ["03 15", "04 07", "07 07 07", "13", "尾37"]
         return true
     }
     #endif

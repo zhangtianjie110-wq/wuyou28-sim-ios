@@ -64,6 +64,8 @@ jobs:
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.wuyou28.sim
           test "$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")" = com.wuyou28.sim.lock
           test "$(plutil -extract NSSupportsLiveActivities raw "$app/Info.plist")" = true
+          test "$(plutil -extract UIBackgroundModes.0 raw "$app/Info.plist")" = fetch
+          test "$(plutil -extract BGTaskSchedulerPermittedIdentifiers.0 raw "$app/Info.plist")" = com.wuyou28.sim.refresh
           test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$widget/Info.plist")" = com.apple.widgetkit-extension
       - name: Exercise message, favorite, analysis and navigation gestures
         run: |
