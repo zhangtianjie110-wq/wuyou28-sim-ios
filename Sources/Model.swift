@@ -2,6 +2,7 @@ import SwiftUI
 import Observation
 import UserNotifications
 import Network
+import BackgroundTasks
 
 private extension UNAuthorizationStatus {
     var permitsAlerts: Bool { self == .authorized || self == .provisional || self == .ephemeral }
@@ -325,6 +326,7 @@ final class Model {
                 if self.pendingWrite != nil || self.inboxNeedsRetry { self.flushMessages() }
                 self.trimStatistics()
                 self.serverOverdue = false
+                self.scheduleBackgroundRefresh()
             }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -527,6 +529,32 @@ final class Model {
             }
         }
         if loading { armLoadWatchdog() }
+    }
+
+    // MARK: 后台刷新
+
+    /// 锁屏时 iOS 会不定时叫醒 App 一下（时间由系统决定），趁机拉一次最新开奖，更新锁屏和灵动岛
+    nonisolated static let refreshTaskID = "com.wuyou28.sim.refresh"
+
+    func scheduleBackgroundRefresh() {
+        guard loggedIn else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.refreshTaskID)
+        // 下一期开奖后 20 秒再来，系统只会更晚、不会更早
+        let next = deadline.addingTimeInterval(20)
+        request.earliestBeginDate = max(next, Date().addingTimeInterval(60))
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshTaskID)
+        do { try BGTaskScheduler.shared.submit(request) } catch { }
+    }
+
+    func backgroundRefresh() async {
+        defer { scheduleBackgroundRefresh() }
+        guard loggedIn else { return }
+        if polling == nil {
+            refreshRequested = true
+            pollIfNeeded()
+        }
+        await polling?.value
+        syncLockScreen()
     }
 
     /// “加载中”超过时限就取消这次请求，避免一直转圈；第一次超时自动重试，第二次进断网页
