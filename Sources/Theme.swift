@@ -172,7 +172,7 @@ struct BackBar<Trailing: View>: View {
         ZStack {
             Text(title).font(.system(size: 20, weight: .bold))
             HStack {
-                RoundButton(icon: "ic-chevron-left", action: back)
+                RoundButton(icon: "ic-chevron-left", action: back).accessibilityLabel("返回")
                 Spacer()
                 trailing()
             }
