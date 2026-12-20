@@ -5,9 +5,13 @@ struct Wuyou28SimApp: App {
     @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
     @State private var model = Model()
     var body: some Scene {
+        let model = model
         WindowGroup {
             RootView().environment(model)
                 .preferredColorScheme(model.theme == "light" ? .light : model.theme == "dark" ? .dark : nil)
+        }
+        .backgroundTask(.appRefresh(Model.refreshTaskID)) {
+            await model.backgroundRefresh()
         }
     }
 }

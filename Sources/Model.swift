@@ -2,6 +2,7 @@ import SwiftUI
 import Observation
 import UserNotifications
 import Network
+import BackgroundTasks
 
 private extension UNAuthorizationStatus {
     var permitsAlerts: Bool { self == .authorized || self == .provisional || self == .ephemeral }
@@ -217,6 +218,9 @@ final class Model {
     var offline = false          // 断网页
     var loading = false          // 加载中
     var late = false             // 开奖结果延迟
+    /// 最近一次拿到的数据里服务器自己也认为本期已过点（倒计时为 0）。
+    /// 服务器已在倒数下一期、只是历史还没跟上时不算延迟；切到后台后清掉，回来要重新确认
+    private var serverOverdue = false
     var maintenance = 0          // 维护剩余秒数，0 = 没在维护
     var maintenanceEnd = "00:30" // 恢复开奖的时间
 
@@ -322,6 +326,8 @@ final class Model {
                 guard let self else { return }
                 if self.pendingWrite != nil || self.inboxNeedsRetry { self.flushMessages() }
                 self.trimStatistics()
+                self.serverOverdue = false
+                self.scheduleBackgroundRefresh()
             }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -422,7 +428,7 @@ final class Model {
             if maintenance != remaining { maintenance = remaining }
         } else if seconds != remaining { seconds = remaining }
         let expired = remaining == 0
-        let delayed = expired && DrawTiming.delayed(deadline: deadline, now: Date())
+        let delayed = expired && serverOverdue && DrawTiming.delayed(deadline: deadline, now: Date())
         if expired && !waitingForDraw && !late { refreshRequested = true }
         if late != delayed { late = delayed }
         let waiting = expired && !delayed
@@ -452,6 +458,7 @@ final class Model {
                 let sameIssue = update.recent.first?.issue == nil || update.recent.first?.issue == previous
                 deadline = DrawTiming.deadline(previous: deadline, received: update.deadline,
                                                sameIssue: sameIssue && update.maintenanceUntil == nil, now: now)
+                serverOverdue = update.deadline.timeIntervalSince(now) < 1
                 let remaining = max(0, Int(deadline.timeIntervalSinceNow.rounded(.up)))
                 if let resume = update.maintenanceUntil, maintenanceEnd != resume { maintenanceEnd = resume }
                 let maintenanceSeconds = update.maintenanceUntil == nil ? 0 : remaining
@@ -523,6 +530,32 @@ final class Model {
             }
         }
         if loading { armLoadWatchdog() }
+    }
+
+    // MARK: 后台刷新
+
+    /// 锁屏时 iOS 会不定时叫醒 App 一下（时间由系统决定），趁机拉一次最新开奖，更新锁屏和灵动岛
+    nonisolated static let refreshTaskID = "com.wuyou28.sim.refresh"
+
+    func scheduleBackgroundRefresh() {
+        guard loggedIn else { return }
+        let request = BGAppRefreshTaskRequest(identifier: Self.refreshTaskID)
+        // 下一期开奖后 20 秒再来，系统只会更晚、不会更早
+        let next = deadline.addingTimeInterval(20)
+        request.earliestBeginDate = max(next, Date().addingTimeInterval(60))
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshTaskID)
+        do { try BGTaskScheduler.shared.submit(request) } catch { }
+    }
+
+    func backgroundRefresh() async {
+        defer { scheduleBackgroundRefresh() }
+        guard loggedIn else { return }
+        if polling == nil {
+            refreshRequested = true
+            pollIfNeeded()
+        }
+        await polling?.value
+        syncLockScreen()
     }
 
     /// “加载中”超过时限就取消这次请求，避免一直转圈；第一次超时自动重试，第二次进断网页
