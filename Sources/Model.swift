@@ -660,7 +660,7 @@ final class Model {
         return result
     }
 
-    /// 出现记录：当前遗漏排第一，后面是最近 limit 次开出，按百分比（间隔 ÷ 赔率）从高到低
+    /// 出现记录：当前遗漏排第一，后面是最近 limit 次开出，按出现顺序从新到旧
     func occurrences(_ s: Stats, limit: Int) -> [Occurrence] {
         let odds = analysisOdds
         func percent(_ gap: Int) -> Int { Int((Double(gap) / odds * 100).rounded()) }
@@ -673,7 +673,7 @@ final class Model {
             issue -= gap
             seq -= 1
         }
-        return [list[0]] + list.dropFirst().sorted { $0.percent != $1.percent ? $0.percent > $1.percent : $0.issue > $1.issue }
+        return list
     }
 
     var latestIssue: Int { history.sums.count }
