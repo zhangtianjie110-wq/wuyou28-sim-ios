@@ -185,6 +185,16 @@ struct HomeView: View {
 
     /// 最近 30 期和值（3 行 × 10 个），最新一期是蓝球；点一下去分析这个和值
     private var sums: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            // 标题和「遗漏」一样：17 号粗体，离卡片左边 16
+            Text("历史").font(.system(size: 17, weight: .bold)).padding(.horizontal, 8)
+            sumGrid
+        }
+        .padding(.horizontal, 8).padding(.top, 14).padding(.bottom, 18)
+        .card(30)
+    }
+
+    private var sumGrid: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 10), spacing: 12) {
             ForEach(Array(model.draws.prefix(30).enumerated()), id: \.element.id) { i, d in
                 Button {
@@ -199,8 +209,6 @@ struct HomeView: View {
             }
         }
         .monospacedDigit()
-        .padding(.horizontal, 8).padding(.vertical, 18)
-        .card(30)
     }
 
     /// 0–27 的遗漏：百分比 = 当前遗漏 ÷ 赔率；按档位上色，点一下去分析
