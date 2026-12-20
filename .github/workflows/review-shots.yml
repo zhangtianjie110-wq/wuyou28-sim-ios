@@ -1,0 +1,75 @@
+name: Review screenshots
+on:
+  push:
+    branches: [claude/project-thread-oy610v]
+    paths-ignore: ['shots/**']
+permissions:
+  contents: write
+jobs:
+  shots:
+    runs-on: macos-26
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - name: Build for simulator
+        run: |
+          set -euo pipefail
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+          xcodebuild -project Wuyou28Sim.xcodeproj -scheme Wuyou28Sim -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build
+      - name: Take screenshots
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          phones = [item for runtime, items in devices.items() if ".iOS-26-" in runtime for item in items if item["name"].startswith("iPhone") and "Pro" in item["name"] and "Max" not in item["name"]]
+          phones = phones or [item for runtime, items in devices.items() if ".iOS-26-" in runtime for item in items if item["name"].startswith("iPhone")]
+          print(phones[0]["udid"])
+          ')
+          xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance light
+          xcrun simctl status_bar "$device" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3
+          xcrun simctl install "$device" "$RUNNER_TEMP/dd/Build/Products/Debug-iphonesimulator/Wuyou28Sim.app"
+          mkdir -p shots
+          i=1
+          for scene in home cond condtail condfav anachart anarecs record anatail; do
+            xcrun simctl launch --terminate-running-process "$device" com.wuyou28.sim -shot "$scene"
+            sleep 6
+            xcrun simctl io "$device" screenshot "shots/$(printf %02d $i)_$scene.png"
+            i=$((i+1))
+          done
+          ls -la shots
+      - name: Commit screenshots
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add shots
+          git commit -m "Review screenshots [skip ci]"
+          git push origin HEAD:${GITHUB_REF_NAME}
+  preview:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build unsigned preview IPA
+        run: |
+          set -euo pipefail
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+          xcodebuild -project Wuyou28Sim.xcodeproj -scheme Wuyou28Sim -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/build" CODE_SIGNING_ALLOWED=NO build
+          mkdir -p "$RUNNER_TEMP/stage/Payload"
+          ditto "$RUNNER_TEMP/build/Build/Products/Release-iphoneos/Wuyou28Sim.app" "$RUNNER_TEMP/stage/Payload/Wuyou28Sim.app"
+          cd "$RUNNER_TEMP/stage"
+          zip -qry Wuyou28-preview-unsigned.ipa Payload
+          shasum -a 256 Wuyou28-preview-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Wuyou28-preview-unsigned
+          retention-days: 7
+          if-no-files-found: error
+          path: ${{ runner.temp }}/stage/Wuyou28-preview-unsigned.ipa

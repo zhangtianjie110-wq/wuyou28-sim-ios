@@ -826,7 +826,7 @@ final class Model {
         return args[i + 1]
     }()
     static var longShot: Bool {
-        ["cond", "cond3", "condtail", "condsearch", "anachart", "anarecs", "anatail", "record", "records"].contains(shotScene ?? "")
+        ["cond", "cond3", "condtail", "condfav", "condsearch", "anachart", "anarecs", "anatail", "record", "records"].contains(shotScene ?? "")
     }
 
     private func applyShot() -> Bool {
@@ -841,6 +841,7 @@ final class Model {
         if let t = tabs[name] { tab = t }
         if name == "cond3" { tab = .cond; condKind = 2 }
         if name == "condtail" { tab = .cond; condTail = true }
+        if name == "condfav" { tab = .cond; condFav = true }
         if name == "condsearch" { tab = .cond; condSearching = true; condQuery = "0315" }
         if name == "anatail" { tab = .analysis; tail = 37 }
         if ["anachart", "anarecs", "record", "records"].contains(name) { tab = .analysis; segment = 1; numbers = [13, 14, 15]; slot = 0 }
@@ -859,7 +860,7 @@ final class Model {
         let sheets: [String: Sheet] = ["count": .count, "keypad": .keypad, "filter": .filter,
                                        "records": .records]
         if let s = sheets[name] { sheet = s }
-        starred = ["03 15", "04 07", "07 07 07"]
+        starred = ["03 15", "04 07", "07 07 07", "13", "尾37"]
         return true
     }
     #endif
