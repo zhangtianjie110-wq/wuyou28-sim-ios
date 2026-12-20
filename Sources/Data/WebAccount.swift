@@ -1,0 +1,162 @@
+import Foundation
+
+/// 网页版账号：App 和 wuyoujnd28.com 用同一个账号登录，收藏存在账号上，两边互通。
+/// 登录后服务器发一个 7 天有效的会话 Cookie（存在系统 Cookie 里），
+/// 改收藏时还要带上登录时拿到的 CSRF 口令。
+struct RemoteFavorites: Codable, Equatable {
+    let keys: [String]
+    let starts: [String: Int]
+}
+
+/// 还没同步到服务器的一次收藏 / 取消收藏
+struct PendingStar: Codable, Equatable {
+    let key: String
+    let saved: Bool
+    let start: Int?
+}
+
+enum AccountError: Error {
+    case signedOut               // 会话过期或被注销，要重新登录
+    case offline                 // 连不上服务器
+    case message(String)         // 服务器给的原因，比如“账号或密码不正确”
+
+    var text: String {
+        switch self {
+        case .signedOut: return "登录已过期，请重新登录"
+        case .offline: return "网络连接失败，请检查网络后重试"
+        case .message(let text): return text
+        }
+    }
+}
+
+actor WebAccount {
+    typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
+
+    private struct Session: Decodable {
+        struct User: Decodable { let username: String }
+        let csrf: String
+        let user: User
+    }
+    private struct Detail: Decodable { let detail: String }
+    private struct Login: Encodable { let username: String; let password: String; let remember: Bool }
+    private struct Change: Encodable { let key: String; let saved: Bool; let start: Int? }
+    private struct Merge: Encodable { let keys: [String]; let starts: [String: Int] }
+
+    private let origin: URL
+    private let transport: Transport
+    private let defaults: UserDefaults
+    private var csrf: String? {
+        get { defaults.string(forKey: "webCSRF") }
+        set { defaults.set(newValue, forKey: "webCSRF") }
+    }
+
+    init(origin: URL, defaults: UserDefaults = .standard, transport: Transport? = nil) {
+        self.origin = origin
+        self.defaults = defaults
+        if let transport {
+            self.transport = transport
+        } else {
+            let configuration = URLSessionConfiguration.default
+            configuration.httpCookieStorage = .shared
+            configuration.httpCookieAcceptPolicy = .always
+            configuration.httpShouldSetCookies = true
+            configuration.urlCache = nil
+            configuration.timeoutIntervalForResource = 40
+            let session = URLSession(configuration: configuration)
+            self.transport = { request in
+                let (data, response) = try await session.data(for: request)
+                return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+            }
+        }
+    }
+
+    /// 返回服务器上的账号名（统一小写）
+    func login(_ username: String, _ password: String, remember: Bool) async throws -> String {
+        let session: Session = try await send("POST", "/api/app/login",
+                                              Login(username: username, password: password, remember: remember))
+        csrf = session.csrf
+        return session.user.username
+    }
+
+    func signOut() {
+        csrf = nil
+        for cookie in HTTPCookieStorage.shared.cookies(for: origin) ?? [] {
+            HTTPCookieStorage.shared.deleteCookie(cookie)
+        }
+    }
+
+    func favorites() async throws -> RemoteFavorites {
+        try await send("GET", "/api/app/favorites", Optional<Merge>.none)
+    }
+
+    func change(_ star: PendingStar) async throws -> RemoteFavorites {
+        try await send("PATCH", "/api/app/favorites", Change(key: star.key, saved: star.saved, start: star.start))
+    }
+
+    /// 把这台手机上原来的收藏并到账号上（只加不删）。服务器单次最多收 500 个，分批发。
+    func merge(_ keys: [String], starts: [String: Int]) async throws -> RemoteFavorites {
+        var result = try await favorites()
+        for offset in stride(from: 0, to: keys.count, by: 400) {
+            let part = Array(keys[offset..<min(keys.count, offset + 400)])
+            let partStarts = starts.filter { part.contains($0.key) }
+            result = try await send("POST", "/api/app/favorites", Merge(keys: part, starts: partStarts))
+        }
+        return result
+    }
+
+    private func send<Body: Encodable, Value: Decodable>(_ method: String, _ path: String, _ body: Body?,
+                                                         retried: Bool = false) async throws -> Value {
+        guard let url = URL(string: path, relativeTo: origin) else { throw AccountError.offline }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.httpMethod = method
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.httpBody = try JSONEncoder().encode(body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        if method != "GET", let csrf { request.setValue(csrf, forHTTPHeaderField: "X-CSRF-Token") }
+        let data: Data
+        let status: Int
+        do {
+            (data, status) = try await transport(request)
+        } catch {
+            throw AccountError.offline
+        }
+        let login = path == "/api/app/login"
+        if status == 200 {
+            guard let value = try? JSONDecoder().decode(Value.self, from: data) else {
+                throw AccountError.message("服务器返回的数据不对，请稍后重试")
+            }
+            return value
+        }
+        if status == 401 && !login { throw AccountError.signedOut }
+        // 口令和会话对不上（比如在别处重新登录过）：取一次新的口令再试
+        if status == 403 && !login && !retried && method != "GET" {
+            let session: Session = try await send("GET", "/api/session", Optional<Merge>.none, retried: true)
+            csrf = session.csrf
+            return try await send(method, path, body, retried: true)
+        }
+        if status == 404 && login { throw AccountError.message("服务器还没升级到 R99，暂时不能登录") }
+        if let detail = try? JSONDecoder().decode(Detail.self, from: data) { throw AccountError.message(detail.detail) }
+        throw AccountError.message("服务器暂时不可用（\(status)），请稍后重试")
+    }
+}
+
+#if DEBUG
+extension WebAccount {
+    /// 截图和界面测试用的假服务器：账号 demo01 / 密码 demo1234567，不联网
+    static let demo: Transport = { request in
+        func json(_ value: String) -> Data { Data(value.utf8) }
+        switch (request.httpMethod ?? "GET", request.url?.path ?? "") {
+        case ("POST", "/api/app/login"):
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any]
+            guard (body?["username"] as? String)?.lowercased() == "demo01", body?["password"] as? String == "demo1234567" else {
+                return (json(#"{"detail":"账号或密码不正确"}"#), 401)
+            }
+            return (json(#"{"csrf":"demo","user":{"username":"demo01"}}"#), 200)
+        default:
+            return (json(#"{"keys":[],"starts":{}}"#), 200)
+        }
+    }
+}
+#endif

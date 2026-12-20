@@ -149,7 +149,6 @@ final class Model {
     var sheet: Sheet?
     var toast: String?
     var loggedIn = false
-    var registering = false
 
     var draws: [Draw] = []       // 新的在前
     /// 倒计时每秒跳一次。单独放在 countdown 里，只让显示倒计时的小视图跟着刷新，
@@ -314,8 +313,10 @@ final class Model {
         if store.object(forKey: "simLegacyOwnerV2") == nil {
             store.set(accounts[previous] != nil ? previous : "", forKey: "simLegacyOwnerV2")
         }
-        if !previous.isEmpty, accounts[previous] != nil, store.double(forKey: "sessionUntil") > Date().timeIntervalSince1970 {
-            openProfile(previous)
+        // 登录用的是网页版账号；本机旧账号只在第一次登录时把收藏带上去
+        let user = store.string(forKey: "webUser") ?? ""
+        if !user.isEmpty, store.double(forKey: "sessionUntil") > Date().timeIntervalSince1970 {
+            openProfile(user)
             loggedIn = true
         }
         loading = true
@@ -333,7 +334,10 @@ final class Model {
         NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshRequested = true
-                if let self, self.loggedIn { await self.askNotification(requestIfNeeded: false) }
+                if let self, self.loggedIn {
+                    Task { await self.syncFavorites() }
+                    await self.askNotification(requestIfNeeded: false)
+                }
             }
         }
         NotificationCenter.default.addObserver(forName: UIApplication.significantTimeChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -343,6 +347,7 @@ final class Model {
             }
         }
         start()
+        if loggedIn { Task { await syncFavorites() } }
     }
 
     func retry() {
@@ -773,11 +778,12 @@ final class Model {
         }
         favoriteStarts = starts
         starred = updated
+        queueStar(PendingStar(key: key, saved: !removing, start: starts[key]))
         show(removing ? "已取消收藏" : "已收藏组合 \(key)")
         Haptics.light()
     }
 
-    // MARK: 账号（只存在本机）
+    // MARK: 账号（网页版账号，收藏存在服务器上）
 
     private var canNotifyFavorite: Bool {
         remindHit && (!remindQuiet || (8..<23).contains(Calendar.current.component(.hour, from: Date())))
@@ -808,10 +814,20 @@ final class Model {
     @ObservationIgnored private var authenticating = false { didSet { if signingIn != authenticating { signingIn = authenticating } } }
     /// 登录、注册时校验密码要半秒到一秒，按钮上显示转圈
     private(set) var signingIn = false
-    private var accounts: [String: String] {
-        get { load("accounts", [:]) }
-        set { save("accounts", newValue) }
+    /// 旧版本存在本机的账号（只读，用来找出要带到网页账号上的收藏）
+    private var accounts: [String: String] { load("accounts", [:]) }
+
+    private static let site = URL(string: "https://wuyoujnd28.com")!
+    private static func makeAccount() -> WebAccount {
+        #if DEBUG
+        if shotScene != nil { return WebAccount(origin: site, transport: WebAccount.demo) }
+        #endif
+        return WebAccount(origin: site)
     }
+    private let account = Model.makeAccount()
+    private var webUser: String? { store.string(forKey: "webUser").flatMap { $0.isEmpty ? nil : $0 } }
+    @ObservationIgnored private var syncing = false
+    @ObservationIgnored private var syncAgain = false
 
     func login(_ name: String, _ password: String, remember: Bool) async {
         guard !authenticating, !loggedIn else { return }
@@ -819,35 +835,113 @@ final class Model {
         defer { authenticating = false }
         let name = name.trimmingCharacters(in: .whitespaces)
         if name.isEmpty || password.isEmpty { return show("请输入账号和密码") }
-        guard let saved = accounts[name], let record = await Task.detached(priority: .userInitiated, operation: {
-            LocalPassword.record(password, existing: saved)
-        }).value else { return show("账号或密码不对") }
-        guard !registering, !Task.isCancelled else { return }
-        if record != saved { accounts[name] = record }
-        openProfile(name)
-        store.set(name, forKey: "username")
+        let user: String
+        do {
+            user = try await account.login(name, password, remember: remember)
+        } catch {
+            return show((error as? AccountError)?.text ?? AccountError.offline.text)
+        }
+        guard !Task.isCancelled, !loggedIn else { return }
+        openProfile(user)
+        store.set(user, forKey: "webUser")
         store.set(remember ? Date().timeIntervalSince1970 + 7 * 86400 : 0, forKey: "sessionUntil")
         withAnimation { loggedIn = true; screen = .tabs; tab = .home }
+        await syncFavorites()
     }
-    func register(_ name: String, _ password: String, _ again: String) async {
-        guard !authenticating, !loggedIn else { return }
-        authenticating = true
-        defer { authenticating = false }
-        let name = name.trimmingCharacters(in: .whitespaces)
-        if name.isEmpty { return show("请设置账号") }
-        if let data = store.data(forKey: "accounts"), (try? JSONDecoder().decode([String: String].self, from: data)) == nil {
-            NSLog("Local account data unavailable; registration not saved")
-            return
+
+    /// 服务器说登录失效了：回登录页，本机缓存的收藏和消息留着，下次登录接着用
+    private func signOut(_ reason: String) {
+        guard loggedIn else { return }
+        if pendingWrite != nil || inboxNeedsRetry { flushMessages() }
+        store.removeObject(forKey: "webUser")
+        store.set(0, forKey: "sessionUntil")
+        Task { await account.signOut() }
+        withAnimation { loggedIn = false; screen = .tabs; sheet = nil }
+        profile = nil
+        show(reason)
+    }
+
+    private func pendingKey(_ user: String) -> String { "pendingStars:" + user }
+
+    private func queueStar(_ star: PendingStar) {
+        guard let user = webUser else { return }
+        var pending: [PendingStar] = load(pendingKey(user), [])
+        pending.removeAll { $0.key == star.key }
+        pending.append(star)
+        save(pendingKey(user), pending)
+        Task { await syncFavorites() }
+    }
+
+    /// 旧版本本机账号里的收藏，第一次用网页账号登录时并上去
+    private func legacyFavorites() -> LocalProfile.Favorites? {
+        guard !store.bool(forKey: "webMergedLegacy") else { return nil }
+        let previous = store.string(forKey: "username") ?? ""
+        guard !previous.isEmpty, accounts[previous] != nil else { return nil }
+        let local = LocalProfile(name: previous)
+        if let saved = local.read("favoritesV3", fallback: LocalProfile.Favorites?.none) { return saved }
+        return LocalProfile.Favorites(keys: local.read("stars", fallback: [String]()), starts: [:])
+    }
+
+    private func validFavorite(_ key: String) -> Bool {
+        let nums = parseKey(key)
+        return parseTail(key) != nil || ((1...3).contains(nums.count) && nums.allSatisfy { (0...27).contains($0) } && joinKey(nums) == key)
+    }
+
+    /// 和服务器对一次收藏：先把没发出去的改动发掉，再拿回账号上的完整收藏
+    func syncFavorites() async {
+        #if DEBUG
+        if Model.shotScene != nil { return }
+        #endif
+        guard loggedIn, let user = webUser else { return }
+        if syncing { syncAgain = true; return }
+        syncing = true
+        defer { syncing = false }
+        repeat {
+            syncAgain = false
+            do {
+                var remote: RemoteFavorites?
+                if let legacy = legacyFavorites() {
+                    let keys = legacy.keys.filter(validFavorite)
+                    remote = try await account.merge(keys, starts: legacy.starts.filter { $0.value >= 0 })
+                    store.set(true, forKey: "webMergedLegacy")
+                }
+                while let next = (load(pendingKey(user), [PendingStar]())).first {
+                    remote = try await account.change(next)
+                    var pending: [PendingStar] = load(pendingKey(user), [])
+                    if pending.first == next { pending.removeFirst() }
+                    save(pendingKey(user), pending)
+                }
+                if remote == nil || syncAgain { remote = try await account.favorites() }
+                guard let remote, loggedIn, webUser == user else { return }
+                applyFavorites(remote, user: user)
+            } catch AccountError.signedOut {
+                guard webUser == user else { return }
+                return signOut(AccountError.signedOut.text)
+            } catch {
+                return   // 没网或服务器出错：先用本机缓存，下次回到 App 再同步
+            }
+        } while syncAgain
+    }
+
+    private func applyFavorites(_ remote: RemoteFavorites, user: String) {
+        var keys: [String] = []
+        var seen = Set<String>()
+        for key in remote.keys where validFavorite(key) && seen.insert(key).inserted { keys.append(key) }
+        // 同步途中又点了收藏的，以本机这次操作为准
+        for star in load(pendingKey(user), [PendingStar]()) {
+            keys.removeAll { $0 == star.key }
+            if star.saved { keys.append(star.key) }
         }
-        if accounts[name] != nil { return show("这个账号已经注册过") }
-        if password.count < 6 { return show("密码至少 6 位") }
-        if password != again { return show("两次输入的密码不一致") }
-        guard let record = await Task.detached(priority: .userInitiated, operation: {
-            LocalPassword.record(password)
-        }).value, registering, !Task.isCancelled else { return }
-        accounts[name] = record
-        show("注册成功，请登录")
-        withAnimation { registering = false }
+        let latest = max(checkedIssue, history.sums.count)
+        var starts: [String: Int] = [:]
+        for key in keys {
+            // 网页上新收藏的没有起始期：从现在开始算，不会把以前开过的补发成提醒
+            starts[key] = favoriteStarts[key] ?? remote.starts[key].map { max(0, $0) } ?? latest
+        }
+        guard keys != starred || starts != favoriteStarts else { return }
+        profile?.save("favoritesV3", LocalProfile.Favorites(keys: keys, starts: starts))
+        favoriteStarts = starts
+        starred = keys
     }
 
     #if DEBUG
@@ -866,8 +960,7 @@ final class Model {
         let args = ProcessInfo.processInfo.arguments
         guard let i = args.firstIndex(of: "-shot"), i + 1 < args.count else { return false }
         let name = args[i + 1]
-        loggedIn = name != "login" && name != "reg"
-        registering = name == "reg"
+        loggedIn = name != "login"
         seconds = 74
         let tabs: [String: Tab] = ["home": .home, "cond": .cond, "filter": .cond,
                                    "ana": .analysis, "count": .analysis, "keypad": .analysis]
