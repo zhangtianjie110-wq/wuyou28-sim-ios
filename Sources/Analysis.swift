@@ -165,7 +165,7 @@ struct RecordBall: View {
     }
 }
 
-/// 点开一条出现记录：序号、出现时间、内容、间隔、概率和下一期内容
+/// 点开一条出现记录：序号、出现时间、内容、间隔、概率和下一期和值
 struct RecordPanel: View {
     @Environment(Model.self) private var model
     let occurrence: Occurrence
@@ -178,12 +178,16 @@ struct RecordPanel: View {
                 row("出现时间", Text(o.seq == nil ? "还没开出" : model.drawTime(o.issue) ?? "第 \(o.issue) 期"))
                 row("内容", Text(content))
                 row("间隔", Text("\(o.gap) 期"))
-                row("概率", Text("\(o.percent)%").foregroundStyle(Tier.color(o.percent)), last: true)
+                row("概率", Text("\(o.percent)%").foregroundStyle(Tier.color(o.percent)))
+                // 下一期只看和值，放在列表最后一行
+                HStack {
+                    Text("下一期和值").font(.system(size: 13.5)).foregroundStyle(Theme.muted)
+                    Spacer()
+                    next
+                }
+                .padding(.horizontal, 14).frame(height: 58)
             }
             .padding(.horizontal, 4).card(22)
-            Text("下一期内容").font(.system(size: 12.5)).foregroundStyle(Theme.muted)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6)
-            next.frame(maxWidth: .infinity).padding(16).card(22)
         }
     }
 
@@ -195,28 +199,10 @@ struct RecordPanel: View {
     @ViewBuilder private var next: some View {
         let issue = occurrence.issue + 1
         if occurrence.seq == nil || issue > model.latestIssue {
-            Text("下一期还没开奖").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.blue)
+            Text("还没开奖").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.blue)
         } else if let sum = model.sum(at: issue) {
-            HStack(spacing: 8) {
-                if let d = model.draw(at: issue) {
-                    ForEach(d.digits.indices, id: \.self) { i in
-                        if i > 0 { Text("+").foregroundStyle(Theme.muted) }
-                        Ball(text: "\(d.digits[i])", size: 40, font: 17)
-                    }
-                    Text("=").foregroundStyle(Theme.muted)
-                }
-                Ball(text: String(format: "%02d", sum), size: 46, hot: true, font: 19)
-                VStack(spacing: 4) {
-                    tag(sum >= 14 ? "大" : "小", sum >= 14 ? Color(0xe5362c, 0xff7a72) : Theme.blue)
-                    tag(sum % 2 == 1 ? "单" : "双", sum % 2 == 1 ? Color(0xf08a00, 0xffb34d) : Color(0x22a559, 0x3dd27a))
-                }
-            }
+            Ball(text: String(format: "%02d", sum), size: 36, hot: true, font: 15)
         }
-    }
-
-    private func tag(_ text: String, _ color: Color) -> some View {
-        Text(text).font(.system(size: 11, weight: .bold)).foregroundStyle(color)
-            .padding(.horizontal, 7).frame(height: 20).background(color.opacity(0.12), in: Capsule())
     }
 
     private func row(_ title: String, _ value: Text, last: Bool = false) -> some View {
