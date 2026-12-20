@@ -89,7 +89,7 @@ struct AnalysisView: View {
             GapChart(stats: s, shown: model.count == 0 ? s.gaps.count : model.count,
                      latest: model.latestIssue, time: model.drawTime)
                 .id("\(model.key)-\(model.count)")
-                .frame(height: 160)
+                .frame(height: 200)
         }
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 10)
         .card(30)
