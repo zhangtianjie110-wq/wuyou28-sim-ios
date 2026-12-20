@@ -207,6 +207,7 @@ struct ConditionsView: View {
                 }
                 .equatable()
             }
+            Spacer(minLength: 0)
         }
         .padding(.bottom, bottomSpace)
     }
@@ -311,6 +312,20 @@ private struct GridCard<Content: View>: View {
     }
 }
 
+/// 卡片高度跟着内容走：条件少时卡片就矮，下面不留空框；条件多时最高到底栏上面，里面上下滑
+private struct FitScroll<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    @State private var height: CGFloat = 0
+    var body: some View {
+        ScrollView {
+            content()
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+        }
+        .frame(maxHeight: height > 0 ? height : .infinity)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
 /// 一格：号码球 + 遗漏倍数，按四档上色
 private struct CondCell: View {
     let text: String
@@ -342,10 +357,9 @@ private struct CondGrid: View, Equatable {
         GridCard {
             if list.isEmpty {
                 Text("没有符合的条件").font(.system(size: 14)).foregroundStyle(Theme.muted)
-                    .padding(.top, 70)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .frame(maxWidth: .infinity).padding(.vertical, 50)
             } else {
-                ScrollView {
+                FitScroll {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
                         ForEach(list, id: \.nums) { c in
                             CondCell(text: c.id, multiple: c.multiple, font: c.id.count > 4 ? 9 : 12)
@@ -379,10 +393,9 @@ private struct FavGrid: View {
                     Text("还没有收藏").font(.system(size: 15, weight: .bold))
                     Text("长按条件，或在分析页点星标收藏").font(.system(size: 13)).foregroundStyle(Theme.muted)
                 }
-                .padding(.top, 60)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .frame(maxWidth: .infinity).padding(.vertical, 40)
             } else {
-                ScrollView {
+                FitScroll {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
                         ForEach(items) { f in
                             let cell = CondCell(text: f.text, multiple: f.multiple, font: f.tail != nil ? 15 : f.text.count > 4 ? 9 : 12)
@@ -419,7 +432,7 @@ private struct TailGrid: View {
             items[$0].current != items[$1].current ? (items[$0].current > items[$1].current) == (dir < 0) : $0 < $1
         }
         GridCard {
-            ScrollView {
+            FitScroll {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
                     ForEach(order, id: \.self) { t in
                         CondCell(text: "\(t / 10)\(t % 10)", multiple: Double(items[t].current) / 100, font: 15)
