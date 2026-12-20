@@ -347,7 +347,17 @@ extension LiveFeed {
         }
         var index = HistoryIndex()
         time("build index (all)") { index.append(values) }
-        _ = time("tailSummaries") { index.tailSummaries() }
+        let tails = time("tailSummaries") { index.tailSummaries() }
+        // 逐期累加的尾数概况必须和整段重扫一致
+        for k in 0..<100 {
+            let full = index.tailStats(k / 10, k % 10)
+            precondition(tails[k].count == full.count && tails[k].current == full.current && tails[k].average == full.average)
+        }
+        var small = HistoryIndex()
+        small.append(Data([3, 7, 13, 17, 7, 27]))
+        let few = small.tailSummaries()
+        precondition(few[37].count == 2 && few[37].current == 2 && few[37].average == 2 && few[77].count == 2 && few[77].current == 0)
+        precondition(few[0].count == 0 && few[0].current == 6 && HistoryIndex().tailSummaries()[0].current == 0)
         _ = time("tailStats 3->7") { index.tailStats(3, 7) }
         _ = time("stats [13]") { index.stats([13]) }
         _ = time("stats [3 13]") { index.stats([3, 13]) }

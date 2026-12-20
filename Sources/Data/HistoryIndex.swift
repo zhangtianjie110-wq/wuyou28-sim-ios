@@ -22,7 +22,15 @@ struct HistoryIndex {
         var average: Int { max(1, Int(mean.rounded())) }
     }
 
+    /// 尾数条件只记首末和次数：100 个尾数的概况随开奖逐期累加，不用每次把全部历史重扫一遍
+    private struct TailHits {
+        var first = 0
+        var last = 0
+        var count = 0
+    }
+
     private var buckets = Array(repeating: Hits(), count: 28 + 784 + 21952)
+    private var tails = Array(repeating: TailHits(), count: 100)
     private(set) var sums = [UInt8]()
 
     mutating func append(_ values: Data) {
@@ -32,6 +40,10 @@ struct HistoryIndex {
             let issue = sums.count + 1
             buckets[number].record(issue)
             if let previous = sums.last {
+                let tail = Int(previous) % 10 * 10 + number % 10
+                if tails[tail].count == 0 { tails[tail].first = issue }
+                tails[tail].last = issue
+                tails[tail].count += 1
                 let pair = Int(previous) * 28 + number
                 buckets[28 + pair].record(issue)
                 if issue >= 3 {
@@ -89,20 +101,11 @@ struct HistoryIndex {
                      maximum: entry.maximum, gaps: entry.intervals.map { Int($0) } + [current])
     }
 
-    /// 100 个尾数条件一次算完（下标 = a × 10 + b）
+    /// 100 个尾数条件的概况（下标 = a × 10 + b）
     func tailSummaries() -> [Summary] {
-        var count = Array(repeating: 0, count: 100), first = count, last = count
-        if sums.count >= 2 {
-            for i in 1..<sums.count {
-                let k = Int(sums[i - 1] % 10) * 10 + Int(sums[i] % 10)
-                if count[k] == 0 { first[k] = i + 1 }
-                last[k] = i + 1
-                count[k] += 1
-            }
-        }
-        return (0..<100).map { k in
-            let mean = count[k] > 1 ? Double(last[k] - first[k]) / Double(count[k] - 1) : 0
-            return Summary(current: sums.count - last[k], average: max(1, Int(mean.rounded())), count: count[k], odds: "100", mean: mean)
+        tails.map { entry in
+            let mean = entry.count > 1 ? Double(entry.last - entry.first) / Double(entry.count - 1) : 0
+            return Summary(current: sums.count - entry.last, average: max(1, Int(mean.rounded())), count: entry.count, odds: "100", mean: mean)
         }
     }
 
