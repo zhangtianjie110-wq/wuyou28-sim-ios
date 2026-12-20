@@ -157,13 +157,19 @@ struct ConditionsView: View {
         VStack(spacing: 10) {
             header
             if !model.condSearching {
-                SegmentBar(items: ["二串", "三串", "尾数"], selected: model.condTail ? 2 : max(0, min(1, model.condKind - 1))) { i in
+                SegmentBar(items: ["二串", "三串", "尾数", "收藏"],
+                           selected: model.condFav ? 3 : model.condTail ? 2 : max(0, min(1, model.condKind - 1))) { i in
+                    model.condFav = i == 3
                     model.condTail = i == 2
                     if i < 2 { model.condKind = i + 1 }
                 }
                 .padding(.horizontal, 16)
             }
-            if model.condTail && !model.condSearching {
+            if model.condFav && !model.condSearching {
+                FavGrid(items: model.favoriteConditions(), model: model) { f in
+                    if let t = f.tail { model.analyseTail(t) } else { model.analyse(f.nums) }
+                }
+            } else if model.condTail && !model.condSearching {
                 TailGrid(items: model.tailItems(), dir: model.condDir) { model.analyseTail($0) }
             } else {
                 if !model.condSearching { firstPicker }
@@ -173,6 +179,7 @@ struct ConditionsView: View {
                 }
                 .equatable()
             }
+            Spacer(minLength: 0)
         }
         .padding(.bottom, bottomSpace)
     }
@@ -277,6 +284,20 @@ private struct GridCard<Content: View>: View {
     }
 }
 
+/// 卡片高度跟着内容走：条件少时卡片就矮，下面不留空框；条件多时最高到底栏上面，里面上下滑
+private struct FitScroll<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+    @State private var height: CGFloat = 0
+    var body: some View {
+        ScrollView {
+            content()
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+        }
+        .frame(maxHeight: height > 0 ? height : .infinity)
+        .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
 /// 一格：号码球 + 遗漏倍数，按四档上色
 private struct CondCell: View {
     let text: String
@@ -308,10 +329,9 @@ private struct CondGrid: View, Equatable {
         GridCard {
             if list.isEmpty {
                 Text("没有符合的条件").font(.system(size: 14)).foregroundStyle(Theme.muted)
-                    .padding(.top, 70)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .frame(maxWidth: .infinity).padding(.vertical, 50)
             } else {
-                ScrollView {
+                FitScroll {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
                         ForEach(list, id: \.nums) { c in
                             CondCell(text: c.id, multiple: c.multiple, font: c.id.count > 4 ? 9 : 12)
@@ -332,6 +352,48 @@ private struct CondGrid: View, Equatable {
     }
 }
 
+/// 收藏：分析页点星标、条件长按收藏的都在这里；长按可以取消收藏
+private struct FavGrid: View {
+    let items: [FavItem]
+    let model: Model
+    let pick: (FavItem) -> Void
+    var body: some View {
+        GridCard {
+            if items.isEmpty {
+                VStack(spacing: 8) {
+                    Icon("ic-star", 34).foregroundStyle(Theme.muted)
+                    Text("还没有收藏").font(.system(size: 15, weight: .bold))
+                    Text("长按条件，或在分析页点星标收藏").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 40)
+            } else {
+                FitScroll {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
+                        ForEach(items) { f in
+                            let cell = CondCell(text: f.text, multiple: f.multiple, font: f.tail != nil ? 15 : f.text.count > 4 ? 9 : 12)
+                                .onTapGesture { pick(f) }
+                                .accessibilityElement(children: .combine)
+                                .accessibilityAddTraits(.isButton)
+                                .accessibilityIdentifier("fav-" + f.key)
+                            if f.tail == nil {
+                                cell.comboMenu(f.nums, model: model)
+                            } else {
+                                cell.contextMenu {
+                                    Button { model.toggleStar(key: f.key) } label: {
+                                        Label("取消收藏", systemImage: "star.slash")
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
+                }
+                .scrollIndicators(.hidden)
+            }
+        }
+    }
+}
+
 /// 尾数：100 个条件（上一期尾 a、这一期尾 b），球里写 ab，赔率 100，倍数 = 当前遗漏 ÷ 100
 private struct TailGrid: View {
     let items: [Summary]
@@ -342,7 +404,7 @@ private struct TailGrid: View {
             items[$0].current != items[$1].current ? (items[$0].current > items[$1].current) == (dir < 0) : $0 < $1
         }
         GridCard {
-            ScrollView {
+            FitScroll {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
                     ForEach(order, id: \.self) { t in
                         CondCell(text: "\(t / 10)\(t % 10)", multiple: Double(items[t].current) / 100, font: 15)
@@ -357,5 +419,36 @@ private struct TailGrid: View {
             .scrollIndicators(.hidden)
             .id(dir)
         }
+    }
+}
+
+/// 收藏标签里的一格
+struct FavItem: Identifiable {
+    let key: String
+    let text: String        // 条件编号，单个和值是两位数，尾数是 ab
+    let nums: [Int]
+    let tail: Int?
+    let multiple: Double
+    var id: String { key }
+}
+
+// 收藏标签要用尾数统计，放在检查脚本截取的范围外面
+extension Model {
+    /// 「收藏」标签：全部收藏（组合、单个和值、尾数），按遗漏倍数排序
+    func favoriteConditions() -> [FavItem] {
+        let tails = starred.contains { $0.hasPrefix("尾") } ? tailItems() : []
+        let list: [FavItem] = starred.compactMap { key in
+            if key.hasPrefix("尾") {
+                guard let t = Int(key.dropFirst()), tails.indices.contains(t) else { return nil }
+                return FavItem(key: key, text: "\(t / 10)\(t % 10)", nums: [], tail: t,
+                               multiple: Double(tails[t].current) / 100)
+            }
+            let nums = parseKey(key)
+            guard !nums.isEmpty, ConditionCatalog.includes(nums) else { return nil }
+            let c = condition(nums)
+            return FavItem(key: key, text: c.id, nums: nums, tail: nil, multiple: c.multiple)
+        }
+        let ranked = list.sorted { $0.multiple > $1.multiple }
+        return condDir < 0 ? ranked : Array(ranked.reversed())
     }
 }
