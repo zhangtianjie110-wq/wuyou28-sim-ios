@@ -7,34 +7,6 @@ final class LocalProfile {
         let starts: [String: Int]
     }
 
-    struct Simulation: Codable {
-        var tasks: [SimTask] = []
-        var ledger: [String: Decimal] = [:]
-    }
-
-    private var simulationUnavailable = false
-
-    func restoreSimulation(legacy: @autoclosure () -> Simulation) -> Simulation {
-        func exists(_ key: String) -> Bool {
-            let url = directory.appendingPathComponent(key)
-            return files.fileExists(atPath: url.path) || files.fileExists(atPath: url.appendingPathExtension("bak").path)
-        }
-        if let saved = read("simulationV1", fallback: Simulation?.none) { return saved }
-        let tasks = read("tasks", fallback: [SimTask]?.none)
-        let ledger = read("ledger", fallback: [String: Decimal]?.none)
-        simulationUnavailable = exists("simulationV1") || (tasks == nil && exists("tasks")) || (ledger == nil && exists("ledger"))
-        guard !simulationUnavailable else { return Simulation() }
-        let fallback = legacy()
-        return Simulation(tasks: tasks ?? fallback.tasks, ledger: ledger ?? fallback.ledger)
-    }
-
-    /// 本地模拟数据损坏、拒绝覆盖时为 false
-    var simulationWritable: Bool { !simulationUnavailable }
-
-    func saveSimulation(_ value: Simulation) -> Bool {
-        !simulationUnavailable && save("simulationV1", value)
-    }
-
     struct Inbox: Codable {
         let issue: Int
         let messages: [Message]

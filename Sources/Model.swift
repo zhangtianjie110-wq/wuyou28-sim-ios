@@ -27,7 +27,6 @@ struct Draw: Identifiable, Equatable, Codable {
     var id: Int { issue }
     var sum: Int { digits[0] + digits[1] + digits[2] }
     var time: String { let m = ((minutes % 1440) + 1440) % 1440; return String(format: "%02d:%02d", m / 60, m % 60) }
-    var form: String { (sum >= 14 ? "大" : "小") + (sum % 2 == 0 ? "双" : "单") }
 }
 
 let waysTable: [Int] = (0..<28).map { s in
@@ -42,7 +41,6 @@ func oddsTenths(_ nums: [Int]) -> Int {
     let top = nums.reduce(10) { total, _ in total * 1000 }
     return top / nums.reduce(1) { $0 * ways($1) }
 }
-func oddsOf(_ nums: [Int]) -> Decimal { Decimal(oddsTenths(nums)) / 10 }
 func oddsValue(_ nums: [Int]) -> Double { Double(oddsTenths(nums)) / 10 }
 /// 13.3、1000（整数不写 .0）
 func oddsText(_ nums: [Int]) -> String {
@@ -58,23 +56,6 @@ func parseTail(_ key: String) -> Int? {
 func joinCode(_ nums: [Int]) -> String { nums.map { String(format: "%02d", $0) }.joined() }
 func joinKey(_ nums: [Int]) -> String { nums.map { String(format: "%02d", $0) }.joined(separator: " ") }
 func parseKey(_ key: String) -> [Int] { key.split(separator: " ").compactMap { Int($0) } }
-func customPoints(_ text: String) -> Decimal? {
-    guard text.range(of: #"\A(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)\z"#, options: .regularExpression) != nil,
-          let value = Decimal(string: text, locale: Locale(identifier: "en_US_POSIX")),
-          value >= 0.5, value <= 10000 else { return nil }
-    return value
-}
-
-func money(_ value: Decimal, sign: Bool = true) -> String {
-    var original = value
-    var rounded = Decimal.zero
-    NSDecimalRound(&rounded, &original, 2, .plain)
-    if rounded == 0 { return "0" }
-    let text = NSDecimalNumber(decimal: abs(rounded)).stringValue
-    if rounded < 0 { return "−" + text }
-    return sign ? "+" + text : text
-}
-
 struct Summary { let current: Int; let average: Int; let count: Int; let odds: String; let mean: Double }
 struct Stats { let current: Int; let average: Int; let count: Int; let odds: String; let maximum: Int; let gaps: [Int] }
 /// 分析页「出现记录」的一项：第 seq 次在 issue 期开出，距上一次 gap 期；seq 为 nil 是还没开出的当前遗漏
@@ -85,18 +66,7 @@ struct Occurrence: Identifiable, Equatable {
     let percent: Int
     var id: Int { seq ?? 0 }
 }
-struct MissItem: Identifiable { let id: Int; let current: Int; let average: Int; let maximum: Int }
-
-struct SimTask: Codable, Identifiable {
-    var id: Int
-    var nums: [Int]
-    var done = 0
-    var total: Int
-    var stake: Decimal
-    var profit: Decimal = 0
-    var running = true
-    var ended: Bool { done >= total }
-}
+struct MissItem: Identifiable { let id: Int; let current: Int }
 
 struct Message: Codable, Identifiable, Equatable {
     var id = UUID()
@@ -182,7 +152,7 @@ final class Model {
 
     var draws: [Draw] = []       // 新的在前
     /// 倒计时每秒跳一次。单独放在 countdown 里，只让显示倒计时的小视图跟着刷新，
-    /// 不再让所有页面（条件网格、遗漏、分析图表等）每秒整页重算。
+    /// 不再让所有页面（条件网格、首页遗漏、分析图表等）每秒整页重算。
     let countdown = Countdown()
     var seconds: Int {
         get { countdown.seconds }
@@ -209,8 +179,7 @@ final class Model {
     }
     private(set) var favoriteRevision = 0
 
-    var missSel: Int?            // nil = 倍数最高的那个
-    var condKind = 1             // 1 二串 2 三串（0 全部、3 收藏只在内部用）
+    var condKind = 1             // 1 二串 2 三串（搜索时按 0 全部来找）
     var condTail = false         // 条件页在「尾数」标签
     var condSearching = false    // 条件页标题行展开成搜索框
     var condFirst: Int?
@@ -219,8 +188,6 @@ final class Model {
     var filter: CondFilter? = CondFilter.migrated(load("filter", nil)) { didSet { save("filter", filter) } }
     @ObservationIgnored var condCache: [String: [Condition]] = [:]
 
-    private var simulation = LocalProfile.Simulation()
-    /// 模拟页已经去掉；旧版本存下的模拟记录照样读进来、迁移时原样写回，不丢数据
     private typealias Inbox = LocalProfile.Inbox
     @ObservationIgnored private var checkedIssue = 0
     @ObservationIgnored private var inboxNeedsRetry = false
@@ -310,27 +277,12 @@ final class Model {
         }
         let savedStarts = savedFavorites?.starts ?? [:]
         favoriteStarts = savedStarts.filter { seenStars.contains($0.key) && $0.value >= 0 }
-        var restored = local.restoreSimulation(legacy: LocalProfile.Simulation(
-            tasks: migrate ? load("tasks", [SimTask]()) : [],
-            ledger: migrate ? load("ledger", [String: Decimal]()) : [:]))
-        var seenTasks = Set<Int>()
-        restored.tasks = restored.tasks.filter { task in
-            task.id > 0 && (1...3).contains(task.nums.count) &&
-            task.nums.allSatisfy { (0...27).contains($0) } && (1...1000).contains(task.total) &&
-            (0...task.total).contains(task.done) && task.stake >= 0.5 && task.stake <= 10000 &&
-            task.profit.isFinite && seenTasks.insert(task.id).inserted
-        }
-        restored.ledger = restored.ledger.filter {
-            $0.value.isFinite && $0.key.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}$"#, options: .regularExpression) != nil
-        }
-        simulation = restored
         let inbox = local.restoreInbox()
         checkedIssue = inbox?.issue ?? max(legacy.issue, migrate ? store.integer(forKey: "simCheckedIssueV1") : 0)
         var seenMessages = Set<UUID>()
         messages = (inbox?.messages ?? legacy.messages).filter { seenMessages.insert($0.id).inserted }
         profile = local
         if !local.migrated, local.save("stars", starred, onlyIfMissing: true),
-           local.saveSimulation(simulation),
            local.writeInbox(messages, issue: checkedIssue, onlyIfMissing: true) {
             local.save("migrated", true)
         }
@@ -446,7 +398,7 @@ final class Model {
         }
     }
 
-    /// 切到后台只丢掉占内存大的间隔数据；条件列表和遗漏结果留着，回来时条件页不用全部重算。
+    /// 切到后台只丢掉占内存大的间隔数据；条件列表和首页遗漏留着，回来时条件页不用全部重算。
     /// 系统内存紧张时仍然全部清空（见 didReceiveMemoryWarning）
     private func trimStatistics() {
         gapCache.removeAll()
@@ -788,15 +740,6 @@ final class Model {
         Haptics.light()
     }
 
-    // MARK: 日期
-
-    nonisolated static func dayKey(_ date: Date, timeZone: TimeZone = .current) -> String {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
-        let parts = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)
-    }
-
     // MARK: 账号（只存在本机）
 
     private var canNotifyFavorite: Bool {
@@ -921,5 +864,5 @@ final class Model {
 /// 倒计时秒数，单独发布变化
 @MainActor
 final class Countdown: ObservableObject {
-    var seconds = 0
+    @Published var seconds = 0
 }

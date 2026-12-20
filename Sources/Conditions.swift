@@ -8,7 +8,6 @@ struct Condition: Identifiable {
     let average: Int
     let mean: Double
     var multiple: Double { mean > 0 ? Double(current) / mean : 0 }
-    var multipleText: String { String(format: "%.1f倍", (multiple * 10).rounded() / 10) }
 }
 
 private let twoDigits = (0..<28).map { String(format: "%02d", $0) }
@@ -88,23 +87,12 @@ extension Model {
         return list
     }
 
-    var hasCatalogFavorites: Bool {
-        starred.contains { ConditionCatalog.includes(parseKey($0)) }
-    }
-
     /// 搜索时不分二串三串、不看首号，在全部条件里找
     private func searchPool() -> [[Int]] {
         let kind = condSearching ? 0 : condKind
         let first = condSearching ? nil : condFirst
         let digits = condQuery.filter(\.isNumber)
         if !condQuery.isEmpty && digits.isEmpty { return [] }
-        if kind == 3 {
-            return starred.map(parseKey).filter { numbers in
-                guard ConditionCatalog.includes(numbers) else { return false }
-                if digits.isEmpty { return first == nil || numbers.first == first }
-                return ConditionCatalog.ids[numbers]?.contains(digits) == true || joinCode(numbers).contains(digits)
-            }
-        }
         if digits.isEmpty { return condNumbers(kind: kind, first: first) }
         return ConditionCatalog.searchable.compactMap { item in
             guard kind == 0 || item.numbers.count == kind + 1 else { return nil }
@@ -114,7 +102,7 @@ extension Model {
 
     private var rankingKey: String {
         let f = filter.map { "\($0.curLo),\($0.curHi ?? -1),\($0.lastLo),\($0.lastHi ?? -1),\($0.oddLo),\($0.oddHi ?? -1),\($0.shareK),\($0.shareP ?? -1)" } ?? ""
-        return "\(historyRevision)-\(condKind)-\(condSearching)-\(condFirst ?? -1)-\(condQuery)-\(f)-\(condKind == 3 ? favoriteRevision : 0)"
+        return "\(historyRevision)-\(condKind)-\(condSearching)-\(condFirst ?? -1)-\(condQuery)-\(f)"
     }
 
     var condListKey: String { "\(rankingKey)-\(condDir)-\(favoriteRevision)" }

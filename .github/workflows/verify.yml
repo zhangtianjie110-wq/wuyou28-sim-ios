@@ -65,7 +65,7 @@ jobs:
           test "$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")" = com.wuyou28.sim.lock
           test "$(plutil -extract NSSupportsLiveActivities raw "$app/Info.plist")" = true
           test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$widget/Info.plist")" = com.apple.widgetkit-extension
-      - name: Exercise message, favorite, simulation and navigation gestures
+      - name: Exercise message, favorite, analysis and navigation gestures
         run: |
           set -euo pipefail
           device=$(xcrun simctl list devices available -j | python3 -c '
