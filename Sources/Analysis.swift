@@ -90,7 +90,7 @@ struct AnalysisView: View {
                      latest: model.latestIssue, timesLoaded: model.timesLoaded, time: model.drawTime,
                      needTime: { await model.waitForTime($0, near: $1) })
                 .id("\(model.key)-\(model.count)")
-                .frame(height: 200)
+                .frame(height: 258)
         }
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 10)
         .card(30)

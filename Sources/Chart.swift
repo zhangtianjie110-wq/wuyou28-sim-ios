@@ -1,6 +1,7 @@
 import SwiftUI
 
-/// 分析页柱状图：长按（或慢慢拖）后左右滑动查看，跟着手指出白卡（时间、次数、间隔、倍数）；
+/// 分析页柱状图，样子和网页版走势图（chart.js、desktop.css 的 .gc-*）一样：柱子、刻度、横线、底部文字、浮窗的尺寸和颜色都照着它。
+/// 长按（或慢慢拖）后左右滑动查看，跟着手指出白卡（倍数、次数、间隔、时间）；
 /// 松手 1.5 秒后白卡淡出；快划滚动看更早的；轻点看那一次
 struct GapChart: View {
     let stats: Stats
@@ -13,7 +14,6 @@ struct GapChart: View {
     @State private var hide: Task<Void, Never>?
     @State private var fading = false
 
-    @Environment(\.colorScheme) private var scheme
     @State private var back: CGFloat = 0            // 从最右端（当前）往回滚了多远
     @State private var selected: Int?
     @State private var touch: Touch?
@@ -52,7 +52,7 @@ struct GapChart: View {
     }
     private struct Touch { let origin: CGPoint; let start: Date; let back: CGFloat; var x: CGFloat; var kind: Kind? }
 
-    private let left: CGFloat = 30, top: CGFloat = 46, footer: CGFloat = 18
+    private let left: CGFloat = 40, top: CGFloat = 12, footer: CGFloat = 18
 
     /// 要画的那一段数据只在换组合、换次数时算一次；拖动时每帧重画不再复制整段历史
     private let data: [Int]
@@ -67,7 +67,7 @@ struct GapChart: View {
         self.odds = odds
         self.latest = latest
         self.time = time
-        data = Array(stats.gaps.suffix(shown + 1))
+        data = Array(stats.gaps.suffix(max(1, shown)))
         peak = data.max() ?? 1
     }
 
@@ -81,26 +81,26 @@ struct GapChart: View {
         let step: CGFloat               // 每根柱子占多宽
         let bar: CGFloat
         let top: CGFloat
-        var maxOffset: CGFloat { max(0, CGFloat(data.count) * step + 10 - width) }
-        func x(_ i: Int, _ offset: CGFloat) -> CGFloat { 5 + CGFloat(i) * step + step / 2 - offset }
-        func y(_ v: Double) -> CGFloat { height - 4 - CGFloat(min(v / (Double(k) * odds), 1)) * (height - 4 - top) }
+        var maxOffset: CGFloat { max(0, CGFloat(data.count) * step - width) }
+        func x(_ i: Int, _ offset: CGFloat) -> CGFloat { CGFloat(i) * step + step / 2 - offset }
+        func y(_ v: Double) -> CGFloat { height - CGFloat(v / (Double(k) * odds)) * (height - top) }
         func index(_ x: CGFloat, _ offset: CGFloat) -> Int {
-            max(0, min(data.count - 1, Int(((x + offset - 5 - step / 2) / step).rounded())))
+            max(0, min(data.count - 1, Int(((x + offset) / step).rounded(.down))))
         }
     }
 
     private func plot(_ size: CGSize) -> Plot {
         let height = max(60, size.height - footer)
-        // 和网页版一样：两条刻度线至少隔 22 点，放不下就隔 2、5、10… 倍写一个
+        // 两条刻度线至少隔 22 点，放不下就隔 2、5、10… 倍写一个
         let need = max(2, Double(peak) / odds)
-        let most = max(2, Int((height - 4 - top) / 22))
+        let most = max(2, Int((height - top) / 22))
         let unit = [1, 2, 5, 10, 20, 50, 100].first { Int((need / Double($0)).rounded(.up)) <= most }
             ?? Int((need / Double(most)).rounded(.up))
         let k = Int((need / Double(unit)).rounded(.up)) * unit
         let width = max(1, size.width - left)
-        let step = max(2.5, (width - 10) / CGFloat(max(1, data.count)))
+        let step = max(6, width / CGFloat(max(1, data.count)))
         return Plot(data: data, odds: odds, unit: unit, k: k, width: width, height: height,
-                    step: step, bar: max(1, min(9, step * 0.58)), top: top)
+                    step: step, bar: max(1.5, min(16, step * 0.7)), top: top)
     }
 
     private func clamp(_ v: CGFloat, _ p: Plot) -> CGFloat { max(0, min(p.maxOffset, v)) }
@@ -269,106 +269,139 @@ struct GapChart: View {
             Text(s).font(.system(size: font, weight: weight)).foregroundStyle(color)
         }
 
+        // 横线：1 倍是蓝色虚线；0 倍不画线
         let marks = Array(stride(from: 0, through: p.k, by: p.unit))
-        for m in marks + (p.unit > 1 ? [1] : []) {
-            let y = p.y(Double(m) * p.odds)
+        for m in marks.dropFirst() + (p.unit > 1 ? [1] : []) {
+            let one = m == 1
+            let y = p.y(Double(m) * p.odds) + 0.5
             var line = Path()
-            line.move(to: CGPoint(x: left - 4, y: y)); line.addLine(to: CGPoint(x: size.width, y: y))
-            ctx.stroke(line, with: .color(m == 1 ? Theme.muted.opacity(0.75) : Theme.line),
-                       style: StrokeStyle(lineWidth: 1, dash: m == 1 ? [4, 4] : []))
-            guard m % p.unit == 0 else { continue }     // 1 倍的虚线一直画，放不下就不写字
-            ctx.draw(text("\(m)倍", 10, m == 1 ? .bold : .medium, m == 1 ? Theme.ink : Theme.muted),
-                     at: CGPoint(x: 0, y: y), anchor: .leading)
+            line.move(to: CGPoint(x: left, y: y)); line.addLine(to: CGPoint(x: size.width, y: y))
+            ctx.stroke(line, with: .color(one ? Look.one : Look.grid),
+                       style: StrokeStyle(lineWidth: 1, dash: one ? [3, 2] : []))
+        }
+        // 左边的刻度，靠右对齐
+        for m in marks {
+            let color = m == 1 ? Theme.blue : Look.axis
+            var c = ctx
+            c.opacity = m == 0 ? 0.55 : 1
+            let unit = c.resolve(text("倍", 11, .medium, color.opacity(0.8)))
+            let number = c.resolve(text("\(m)", 13, .bold, color).monospacedDigit())
+            let y = p.y(Double(m) * p.odds), w = unit.measure(in: size).width
+            c.draw(unit, at: CGPoint(x: left - 8, y: y), anchor: .trailing)
+            c.draw(number, at: CGPoint(x: left - 10 - w, y: y), anchor: .trailing)
         }
 
         var bars = ctx
         bars.clip(to: Path(CGRect(x: left, y: 0, width: p.width, height: p.height)))
         bars.translateBy(x: left, y: 0)
-        let from = max(0, Int((off - 5) / p.step) - 1)
+        let from = max(0, Int(off / p.step) - 1)
         let to = min(n - 1, Int((off + p.width) / p.step) + 1)
+        // 上面两个角 4，下面两个角 1.5；柱子窄的时候按比例缩小
+        let shrink = min(1, p.bar / 8)
+        let corners = RectangleCornerRadii(topLeading: 4 * shrink, bottomLeading: 1.5 * shrink,
+                                           bottomTrailing: 1.5 * shrink, topTrailing: 4 * shrink)
         if from <= to {
             for i in from...to {
-                let v = p.data[i]
-                let on = selected == i
-                let y = p.y(Double(v))
-                let x = p.x(i, off)
-                let color = on || i == n - 1 ? Theme.blue : Double(v) > p.odds ? Color(0x5e9cf5, 0x5e9cf5) : Color(0x93b6f2, 0x4a6fa8)
+                let v = Double(p.data[i])
+                let y = min(p.height - 3, p.y(v))
+                let rect = CGRect(x: p.x(i, off) - p.bar / 2, y: y, width: p.bar, height: p.height - y)
+                let shape = UnevenRoundedRectangle(cornerRadii: corners).path(in: rect)
+                let tier = Tier.of(Int((v / p.odds * 100).rounded()))
                 var one = bars
-                one.opacity = selected == nil || on ? 1 : 0.45
-                one.fill(Path(roundedRect: CGRect(x: x - p.bar / 2, y: y, width: p.bar, height: max(0, p.height - 4 - y)),
-                              cornerRadius: p.bar / 2), with: .color(color))
+                one.opacity = selected == nil || selected == i ? 1 : 0.4
+                if i == n - 1 {
+                    // 当前遗漏：蓝色斜条纹
+                    one.fill(shape, with: .color(Color(0x0a5fe0, 0x0a5fe0)))
+                    one.clip(to: shape)
+                    var stripes = Path()
+                    let wide = 4 * CGFloat(2).squareRoot()
+                    var x = rect.minX + wide
+                    while x < rect.maxX + rect.height {
+                        stripes.move(to: CGPoint(x: x, y: rect.minY)); stripes.addLine(to: CGPoint(x: x + wide, y: rect.minY))
+                        stripes.addLine(to: CGPoint(x: x + wide - rect.height, y: rect.maxY))
+                        stripes.addLine(to: CGPoint(x: x - rect.height, y: rect.maxY)); stripes.closeSubpath()
+                        x += wide * 2
+                    }
+                    one.fill(stripes, with: .color(Color(0x3d86f2, 0x3d86f2)))
+                } else {
+                    one.fill(shape, with: .linearGradient(Gradient(colors: tier == 0 ? Look.bar : Tier.fills[tier]),
+                                                          startPoint: CGPoint(x: 0, y: rect.minY), endPoint: CGPoint(x: 0, y: rect.maxY)))
+                }
             }
         }
 
-        let fa = max(0, min(n - 1, Int(((off - 5) / p.step).rounded(.up))))
-        let fb = max(0, min(n - 1, Int(((off + p.width - 5 - p.step) / p.step).rounded(.down))))
-        let fy = p.height + footer / 2
-        ctx.draw(text(name(fa), 10, .medium, Theme.muted), at: CGPoint(x: left, y: fy), anchor: .leading)
-        ctx.draw(text("1 倍 = 赔率 \(odds == odds.rounded() ? String(Int(odds)) : String(odds)) 期", 10, .medium, Theme.muted), at: CGPoint(x: left + p.width / 2, y: fy))
-        let last = fb >= n - 1
-        ctx.draw(text(last ? "当前" : name(fb), 10, last ? .bold : .medium, last ? Theme.blue : Theme.muted),
-                 at: CGPoint(x: size.width - 2, y: fy), anchor: .trailing)
+        // 底部：左右是看到的第一根和最后一根，中间写 1 倍是多少期
+        let fa = max(0, min(n - 1, Int((off / p.step - 0.3).rounded(.up))))
+        let fb = max(0, min(n - 1, Int(((off + p.width) / p.step - 0.7).rounded(.down))))
+        let fy = p.height + footer / 2, last = fb >= n - 1
+        let start = ctx.resolve(text(name(fa), 10.5, .medium, Theme.muted))
+        let middle = ctx.resolve(text("1 倍 = 赔率 \(odds == odds.rounded() ? String(Int(odds)) : String(odds)) 期", 10.5, .medium, Theme.muted))
+        let end = ctx.resolve(text(last ? "当前" : name(fb), 10.5, last ? .bold : .medium, last ? Theme.blue : Theme.muted))
+        let ws = start.measure(in: size).width, wm = middle.measure(in: size).width, we = end.measure(in: size).width
+        ctx.draw(start, at: CGPoint(x: left, y: fy), anchor: .leading)
+        ctx.draw(middle, at: CGPoint(x: left + ws + max(0, p.width - ws - wm - we) / 2, y: fy), anchor: .leading)
+        ctx.draw(end, at: CGPoint(x: size.width, y: fy), anchor: .trailing)
+    }
+
+    /// 网页版只有浅色；深色是按同样的深浅关系配的
+    private enum Look {
+        static let bar = [Color(0xdde2ec, 0x565c6b), Color(0xc8d0dc, 0x444956)]
+        static let axis = Color(0x4a5262, 0xb4b9c6)
+        static let grid = Color(0x283c64, 0xffffff, alpha: 0.1)
+        static let one = Color(0x0a5fe0, 0x5a9dff, alpha: 0.55)
+        static let ink = Color(0x3a3f4b, 0xd5d8e0)
+        static let card = Color(0xffffff, 0x2a2c33, alpha: 0.97)
     }
 
     /// 第 i 根柱子是在哪一期开出的（最后一根是当前遗漏，还没开出）
     private func issue(_ i: Int) -> Int { latest - stats.current - data[(i + 1)..<max(i + 1, data.count - 1)].reduce(0, +) }
 
-    /// 选中那根柱子上方的白卡：第一行开奖时间，下面三栏是次数、间隔、倍数
+    /// 选中那根柱子的竖线、圆点和旁边的白卡：倍数，第几次和间隔，开奖时间
     private func card(_ ctx: inout GraphicsContext, _ p: Plot, back: CGFloat, selected: Int?) {
         let n = p.data.count
         guard let i = selected, i < n else { return }
-        let off = p.maxOffset - clamp(back, p)
-        let x = p.x(i, off)
-        guard x > -p.step && x < p.width + p.step else { return }
+        let x = p.x(i, p.maxOffset - clamp(back, p))
+        guard x >= -p.step && x <= p.width + p.step else { return }
         var c = ctx
         c.translateBy(x: left, y: 0)
-        let v = p.data[i]
-        let ratio = Double(v) / p.odds
-        let tint = ratio >= 3 ? Color(0xe5484d, 0xff7a72) : ratio >= 2 ? Color(0xf08c00, 0xffb34d) : ratio >= 1 ? Theme.blue : Theme.muted
+        let v = p.data[i], ratio = Double(v) / p.odds
+        let tint = Tier.text[ratio >= 3 ? 3 : ratio >= 2 ? 2 : ratio >= 1 ? 1 : 0]
+        let color = ratio >= 1 ? tint : Theme.muted
         var guide = Path()
-        guide.move(to: CGPoint(x: x, y: 0)); guide.addLine(to: CGPoint(x: x, y: p.height - 4))
+        guide.move(to: CGPoint(x: x, y: 0)); guide.addLine(to: CGPoint(x: x, y: p.height))
         c.stroke(guide, with: .color(Theme.blue.opacity(0.7)), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
-        let dot = Path(ellipseIn: CGRect(x: x - 4.5, y: max(p.top, p.y(Double(v))) - 4.5, width: 9, height: 9))
+        let dot = Path(ellipseIn: CGRect(x: x - 3.8, y: max(p.top, p.y(Double(v))) - 3.8, width: 7.6, height: 7.6))
         c.fill(dot, with: .color(.white))
-        c.stroke(dot, with: .color(tint), lineWidth: 2.2)
+        c.stroke(dot, with: .color(color), lineWidth: 2.4)
 
         let current = i == n - 1
-        let title: String
-        if current {
-            title = "当前 · 还没开出"
-        } else {
-            title = time(issue(i)) ?? "…"
-        }
         var r = String(format: "%.2f", ratio)
         while r.hasSuffix("0") { r.removeLast() }
         if r.hasSuffix(".") { r.removeLast() }
+        let area = CGSize(width: 400, height: 100)
+        let number = c.resolve(Text(r).font(.system(size: 28, weight: .heavy)).monospacedDigit().foregroundStyle(color))
+        let unit = c.resolve(Text("倍").font(.system(size: 13, weight: .heavy)).foregroundStyle(color))
+        func line(_ s: String, _ alpha: Double) -> GraphicsContext.ResolvedText {
+            c.resolve(Text(s).font(.system(size: 11.5, weight: .semibold)).monospacedDigit().foregroundStyle(Look.ink.opacity(alpha)))
+        }
         let first = max(1, stats.count - n + 2)
-        let columns: [(String, String, Color)] = [("次数", current ? "当前" : "\(first + i)", Theme.ink),
-                                                  ("间隔", "\(v) 期", Theme.ink), ("倍数", r + " 倍", tint)]
-        let w = min(p.width - 4, 214)
-        let bx = max(2, min(p.width - w - 2, x - w / 2))
-        let box = Path(roundedRect: CGRect(x: bx, y: 2, width: w, height: 66), cornerRadius: 15)
-        let fill = scheme == .dark ? Color(0x2a2c33, 0x2a2c33) : Color.white
+        let what = line(current ? "当前遗漏 \(v) 期" : "第 \(first + i) 次　间隔 \(v) 期", 1)
+        let when = line(current ? "还没开出" : time(issue(i)) ?? "…", 0.7)
+        let wn = number.measure(in: area), wu = unit.measure(in: area)
+        // 手机窄，卡片宽度跟着文字走；先放在竖线左边，放不下放右边，都放不下就贴边
+        let w = max(current ? 130 : 146, what.measure(in: area).width + 24, wn.width + wu.width + 26)
+        let bx = x - w - 14 >= 2 ? x - w - 14 : x + 14 + w <= p.width - 2 ? x + 14 : x > p.width / 2 ? 2 : p.width - w - 2
+        let box = Path(roundedRect: CGRect(x: bx, y: 2, width: w, height: 87), cornerRadius: 15)
         c.drawLayer { layer in
-            layer.addFilter(.shadow(color: Color(0x141e3c, 0x000000, alpha: 0.2), radius: 6, x: 0, y: 5))
-            layer.fill(box, with: .color(fill))
+            layer.addFilter(.shadow(color: Color(0x141e3c, 0x000000, alpha: 0.25), radius: 6, x: 0, y: 5))
+            layer.fill(box, with: .color(Look.card))
         }
-        c.draw(Text(title).font(.system(size: 11.5, weight: .bold)).monospacedDigit().foregroundStyle(Theme.ink),
-               at: CGPoint(x: bx + w / 2, y: 17))
-        var rule = Path()
-        rule.move(to: CGPoint(x: bx + 12, y: 28)); rule.addLine(to: CGPoint(x: bx + w - 12, y: 28))
-        c.stroke(rule, with: .color(Theme.line), lineWidth: 1)
-        let cw = (w - 8) / 3
-        for (k, column) in columns.enumerated() {
-            let cx = bx + 4 + cw * CGFloat(k) + cw / 2
-            c.draw(Text(column.0).font(.system(size: 9.5)).foregroundStyle(Theme.muted), at: CGPoint(x: cx, y: 40))
-            c.draw(Text(column.1).font(.system(size: 13.5, weight: .heavy)).monospacedDigit().foregroundStyle(column.2),
-                   at: CGPoint(x: cx, y: 56))
-            if k > 0 {
-                var line = Path()
-                line.move(to: CGPoint(x: bx + 4 + cw * CGFloat(k), y: 35)); line.addLine(to: CGPoint(x: bx + 4 + cw * CGFloat(k), y: 60))
-                c.stroke(line, with: .color(Theme.line), lineWidth: 1)
-            }
-        }
+        c.stroke(box, with: .color(Theme.line), lineWidth: 1)
+        let mid = bx + w / 2, nx = mid - (wn.width + 2 + wu.width) / 2
+        let base = 27 + number.firstBaseline(in: area) - wn.height / 2
+        c.draw(number, at: CGPoint(x: nx, y: 27), anchor: .leading)
+        c.draw(unit, at: CGPoint(x: nx + wn.width + 2, y: base - unit.firstBaseline(in: area) + wu.height / 2), anchor: .leading)
+        c.draw(what, at: CGPoint(x: mid, y: 53))
+        c.draw(when, at: CGPoint(x: mid, y: 71.5))
     }
 }
