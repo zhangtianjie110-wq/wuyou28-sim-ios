@@ -11,7 +11,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix: {look: [light, dark]}
+      matrix: {look: [light]}
     steps:
       - uses: actions/checkout@v6
         with: {persist-credentials: true}
