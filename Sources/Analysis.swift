@@ -87,7 +87,8 @@ struct AnalysisView: View {
                 }.buttonStyle(PressStyle())
             }
             GapChart(stats: s, shown: model.count == 0 ? s.gaps.count : model.count,
-                     latest: model.latestIssue, time: model.drawTime)
+                     latest: model.latestIssue, timesLoaded: model.timesLoaded, time: model.drawTime,
+                     needTime: { await model.waitForTime($0, near: $1) })
                 .id("\(model.key)-\(model.count)")
                 .frame(height: 200)
         }
@@ -114,6 +115,7 @@ struct AnalysisView: View {
     /// 出现记录：七列号码球，球里是百分比（间隔 ÷ 赔率），当前那颗右上角有标记；第几次点开详情看
     private func records(_ s: Stats) -> some View {
         let list = model.occurrences(s, limit: model.records)
+        let issues = list.filter { $0.seq != nil }.map(\.issue)
         return VStack(spacing: 6) {
             HStack {
                 Text("出现记录").font(.system(size: 16, weight: .bold))
@@ -138,6 +140,8 @@ struct AnalysisView: View {
         }
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 16)
         .card(30)
+        // 先把这些期的开奖时间取好，点开就能看到
+        .task(id: issues) { await model.loadTimes(issues) }
     }
 }
 
@@ -173,9 +177,10 @@ struct RecordPanel: View {
         let o = occurrence
         BottomPanel(title: o.seq.map { "第 \($0) 次" } ?? "当前") {
             TierBall(text: "\(o.percent)%", size: 68, tier: Tier.of(o.percent), font: 17)
+                .task(id: o.issue) { if o.seq != nil { await model.waitForTime(o.issue) } }
             VStack(spacing: 0) {
                 row("序号", Text(o.seq.map(String.init) ?? "当前"))
-                row("出现时间", Text(o.seq == nil ? "还没开出" : model.drawTime(o.issue) ?? "第 \(o.issue) 期"))
+                row("出现时间", Text(o.seq == nil ? "还没开出" : model.drawTime(o.issue) ?? "…"))
                 row("内容", Text(content))
                 row("间隔", Text("\(o.gap) 期"))
                 row("概率", Text("\(o.percent)%").foregroundStyle(Tier.color(o.percent)))

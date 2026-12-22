@@ -160,9 +160,9 @@ final class Model {
     }
     private(set) var waitingForDraw = false
     var drawing: Bool { waitingForDraw || rolling != nil }
-    nonisolated static let rollDuration = 0.58
-    nonisolated static let rollStagger = 0.12
     var rolling: Draw?
+    private(set) var reel: DrawReel?         // 开奖动画；nil = 没在播（或系统开了「减弱动态效果」）
+    private var heldMisses: [MissItem]?      // 号码还在滚的时候，下面的遗漏先不变，免得提前看到结果
     var landed: Int?
     var count: Int = load("count", 100) { didSet { save("count", count) } }   // 0 = 全部
 
@@ -223,7 +223,15 @@ final class Model {
     var maintenance = 0          // 维护剩余秒数，0 = 没在维护
     var maintenanceEnd = "00:30" // 恢复开奖的时间
 
-    private let client = LiveFeed(origin: URL(string: "https://wuyoujnd28.com")!)
+    private let client = Model.makeFeed()
+    private static func makeFeed() -> LiveFeed {
+        let site = URL(string: "https://wuyoujnd28.com")!
+        #if DEBUG
+        if DemoDraw.on { return LiveFeed(origin: site, directory: DemoDraw.folder, transport: DemoDraw.transport) }
+        if shotScene != nil { return LiveFeed(origin: site, transport: DemoDraw.times) }
+        #endif
+        return LiveFeed(origin: site)
+    }
     private let presenter = HitPresenter()
     private let network = NWPathMonitor()
     @ObservationIgnored private var connected: Bool?
@@ -237,7 +245,6 @@ final class Model {
     @ObservationIgnored private var gapCache: [[Int]: Stats] = [:]
     @ObservationIgnored private var missCache: [MissItem]?
     @ObservationIgnored private var tailCache: [Summary]?
-    @ObservationIgnored private var timeCache: (issue: Int, times: [Int: String])?
     @ObservationIgnored private var shares: [[Int]: Double] = [:]
     @ObservationIgnored private var shareFactor = 0.0
     private func clearStatistics() {
@@ -248,6 +255,9 @@ final class Model {
         tailCache = nil
     }
     private var clock: Task<Void, Never>?   // 视图不读它，不会引起刷新
+    private var times: [Int: String] = [:]                       // 期号 → 开奖时间（北京时间）
+    var timesLoaded: Int { times.count }                         // 走势图靠它知道有新的时间可以显示了
+    @ObservationIgnored private var timesPending = Set<Int>()
     @ObservationIgnored private var toastTask: Task<Void, Never>?
     @ObservationIgnored private var polling: Task<Void, Never>?
     @ObservationIgnored private var refreshRequested = true
@@ -319,6 +329,9 @@ final class Model {
             openProfile(user)
             loggedIn = true
         }
+        #if DEBUG
+        if DemoDraw.on { loggedIn = true }
+        #endif
         loading = true
         Task.detached(priority: .utility) { _ = ConditionCatalog.searchable.count }
         UNUserNotificationCenter.current().delegate = presenter
@@ -364,7 +377,7 @@ final class Model {
         #if DEBUG
         // 打包截图时不弹，只有 notify 这一张例外
         let args = ProcessInfo.processInfo.arguments
-        if args.contains("-shot") && !args.contains("notify") { return }
+        if (args.contains("-shot") || DemoDraw.on) && !args.contains("notify") { return }
         #endif
         let center = UNUserNotificationCenter.current()
         let status = await center.notificationSettings().authorizationStatus
@@ -438,6 +451,12 @@ final class Model {
         if late != delayed { late = delayed }
         let waiting = expired && !delayed
         if waitingForDraw != waiting { waitingForDraw = waiting }
+        if waiting && reel == nil && !UIAccessibility.isReduceMotionEnabled { startReel(from: draws[0]) }
+        if !waiting && rolling == nil && reel != nil { reel = nil }
+    }
+
+    private func startReel(from last: Draw) {
+        reel = DrawReel(start: Date(), from: last.digits + [last.sum])
     }
 
     private func pollIfNeeded() {
@@ -472,13 +491,15 @@ final class Model {
                 let countdown = maintenance > 0 ? 0 : remaining
                 if seconds != countdown { seconds = countdown }
                 if let latest = update.recent.first {
+                    // 开奖前刚好断过一次网也照样播；还在滚的上一期不会被打断重播
+                    let last = draws.first
+                    let animate = last.map { $0.issue + 1 == latest.issue } == true && !loading && maintenance == 0
+                        && remaining > 0 && tab == .home && screen == .tabs
+                        && !UIAccessibility.isReduceMotionEnabled && UIApplication.shared.applicationState == .active
+                    let misses = animate ? missItems() : nil
                     history = update.index
                     draws = update.recent
-                    if let previous, latest.issue == previous + 1, !offline, !loading, maintenance == 0,
-                       remaining > 0, tab == .home, screen == .tabs,
-                       !UIAccessibility.isReduceMotionEnabled, UIApplication.shared.applicationState == .active {
-                        animateDraw(latest)
-                    }
+                    if animate, let last { animateDraw(latest, after: last, misses: misses) }
                 }
                 guard !draws.isEmpty else { throw URLError(.cannotParseResponse) }
                 if loading { loading = false }
@@ -578,16 +599,29 @@ final class Model {
         }
     }
 
-    private func animateDraw(_ next: Draw) {
+    /// 首页遗漏：号码还在滚的时候显示开奖前的，停住以后再更新
+    var shownMisses: [MissItem] { heldMisses ?? missItems() }
+
+    private func animateDraw(_ next: Draw, after last: Draw, misses: [MissItem]?) {
+        if reel == nil || rolling != nil { startReel(from: last) }
+        reel?.arrived = Date()
         rolling = next
+        heldMisses = misses
+        func watching() -> Bool {
+            draws.first?.issue == next.issue && tab == .home && screen == .tabs && UIApplication.shared.applicationState == .active
+        }
         Task {
-            try? await Task.sleep(for: .seconds(Self.rollDuration + 3 * Self.rollStagger))
+            let last = DrawReel.stops[3]
+            try? await Task.sleep(for: .seconds(last))
+            guard rolling?.issue == next.issue else { return }
+            if watching() { Haptics.success() }     // 和值停住的那一下震动
+            try? await Task.sleep(for: .seconds(DrawReel.length - last))
             guard rolling?.issue == next.issue else { return }
             rolling = nil
-            guard draws.first?.issue == next.issue, tab == .home, screen == .tabs,
-                  UIApplication.shared.applicationState == .active else { return }
+            reel = nil
+            heldMisses = nil
+            guard watching() else { return }
             landed = next.issue
-            Haptics.success()
             try? await Task.sleep(for: .milliseconds(1500))
             if landed == next.issue { landed = nil }
         }
@@ -717,37 +751,30 @@ final class Model {
     var latestIssue: Int { history.sums.count }
     func sum(at issue: Int) -> Int? { history.sum(at: issue) }
 
-    /// 最近 100 期里的那一期（有三个号码和开奖时间）
-    func draw(at issue: Int) -> Draw? {
-        guard let newest = draws.first?.issue else { return nil }
-        let i = newest - issue
-        return draws.indices.contains(i) && draws[i].issue == issue ? draws[i] : nil
+    /// 开奖时间，和网页版一样：北京时间「月-日 时:分」。还没取到是 nil
+    func drawTime(_ issue: Int) -> String? { times[issue] }
+
+    /// 向服务器要这些期的开奖时间（已经有的、正在取的不重复要）
+    func loadTimes(_ issues: [Int]) async {
+        let wanted = Set(issues).filter { $0 > 0 && times[$0] == nil && !timesPending.contains($0) }.sorted(by: >)
+        guard !wanted.isEmpty else { return }
+        timesPending.formUnion(wanted)
+        defer { timesPending.subtract(wanted) }
+        for start in stride(from: 0, to: wanted.count, by: LiveFeed.timesLimit) {
+            let part = Array(wanted[start..<min(wanted.count, start + LiveFeed.timesLimit)])
+            guard let found = try? await client.times(part), !found.isEmpty else { return }
+            times.merge(found) { $1 }
+        }
     }
 
-    /// 开奖时间「2026/12/16 09:14」。服务器只给最近 100 期的时分，日期从最新一期往回推；更早的期没有时间
-    func drawTime(_ issue: Int) -> String? {
-        guard let newest = draws.first else { return nil }
-        if timeCache?.issue != newest.issue {
-            let calendar = Calendar.current
-            let now = Date()
-            let today = calendar.startOfDay(for: now)
-            let minutes = calendar.component(.hour, from: now) * 60 + calendar.component(.minute, from: now)
-            let format = DateFormatter()
-            format.locale = Locale(identifier: "en_US_POSIX")
-            format.dateFormat = "yyyy/MM/dd"
-            var day = newest.minutes > minutes + 30 ? -1 : 0
-            var previous = newest.minutes
-            var times: [Int: String] = [:]
-            for draw in draws {
-                if draw.minutes > previous { day -= 1 }
-                previous = draw.minutes
-                if let date = calendar.date(byAdding: .day, value: day, to: today) {
-                    times[draw.issue] = format.string(from: date) + " " + draw.time
-                }
-            }
-            timeCache = (newest.issue, times)
+    /// 正在看的这一期没有时间就去取，没取到隔 10 秒再试；不看了（任务取消）就停
+    func waitForTime(_ issue: Int, near issues: [Int] = []) async {
+        while !Task.isCancelled && times[issue] == nil {
+            await loadTimes(issues + [issue])
+            if times[issue] != nil { return }
+            // 别处正在取同一期：很快再看一眼
+            do { try await Task.sleep(for: .seconds(timesPending.contains(issue) ? 0.5 : 10)) } catch { return }
         }
-        return timeCache?.times[issue]
     }
 
     /// 带着尾数条件 a → b 去分析页

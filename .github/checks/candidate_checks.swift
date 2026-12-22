@@ -245,6 +245,72 @@ extension LiveFeed {
         filter.oddLo = 1000
         precondition(CondFilter.migrated(filter) == filter)
     }
+    /// 开奖动画：和网页版 home.js 的 reelAt 逐项一致（下面的数由网页版代码算出），停住的数字一定是结果
+    static func checkReel() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000), values = [8, 6, 8, 22]
+        // 等了多久、结果到了多久（-1 = 没到）、第几个球、位置、速度
+        let web: [(Double, Double, Int, Double, Double)] = [
+            (0.3, -1, 0, 4.350000, 9.000000),
+            (0.3, -1, 1, 5.793500, 6.900000),
+            (0.3, -1, 2, 8.384000, 4.800000),
+            (0.3, -1, 3, 16.137700, 3.060000),
+            (4, -1, 0, 59.250000, 15.000000),
+            (4, -1, 1, 60.200000, 15.000000),
+            (4, -1, 2, 62.150000, 15.000000),
+            (4, -1, 3, 76.180000, 17.000000),
+            (4, 0.3, 0, 65.149699, 6.818182),
+            (4, 0.3, 1, 63.717421, 9.886364),
+            (4, 0.3, 2, 67.135038, 11.280992),
+            (4, 0.3, 3, 82.061162, 14.034884),
+            (4, 1, 0, 68.000000, 0.000000),
+            (4, 1, 1, 66.000000, 0.000000),
+            (4, 1, 2, 77.185280, 2.603306),
+            (4, 1, 3, 97.677560, 7.116279),
+            (0, 0.2, 0, 4.502630, 0.000000),
+            (0, 0.2, 1, 6.446281, 0.000000),
+            (0, 0.2, 2, 8.729300, 0.000000),
+            (0, 0.2, 3, 16.224509, 0.000000),
+            (0.2, 1.5, 0, 8.000000, 0.000000),
+            (0.2, 1.5, 1, 16.000000, 0.000000),
+            (0.2, 1.5, 2, 18.000000, 0.000000),
+            (0.2, 1.5, 3, 21.730627, 0.000000),
+            (63.7, 0.8, 0, 968.000000, 0.000000),
+            (63.7, 0.8, 1, 965.859279, 1.363636),
+            (63.7, 0.8, 2, 966.618098, 5.082645),
+            (63.7, 0.8, 3, 1105.233612, 9.093023)
+        ]
+        for (wait, since, ball, position, speed) in web {
+            var reel = DrawReel(start: start, from: [3, 5, 8, 16])
+            if since >= 0 { reel.arrived = start.addingTimeInterval(wait) }
+            let f = reel.frame(ball, value: values[ball], at: start.addingTimeInterval(wait + max(0, since)))
+            precondition(abs(f.position - position) < 0.001 && abs(f.speed - speed) < 0.001, "reel \(wait) \(since) \(ball)")
+        }
+        for wait in [0, 0.05, 0.6, 3.3, 61] {
+            for ball in 0..<4 {
+                for value in 0..<DrawReel.count(ball) {
+                    let reel = DrawReel(start: start, from: [9, 0, 4, 13], arrived: start.addingTimeInterval(wait))
+                    var last = -1.0
+                    for step in 0...240 {
+                        let f = reel.frame(ball, value: value, at: start.addingTimeInterval(Double(step) / 240 * (wait + DrawReel.length)))
+                        precondition(f.position >= last - 0.0001)      // 只往前滚，不倒退
+                        last = f.position
+                    }
+                    let end = reel.frame(ball, value: value, at: start.addingTimeInterval(wait + DrawReel.length))
+                    precondition(end.settled > 0 && Int(end.position) % DrawReel.count(ball) == value && end.position == end.position.rounded())
+                }
+            }
+        }
+    }
+
+    static func checkTimes() async throws {
+        let feed = LiveFeed(origin: URL(string: "https://example.invalid")!) { request in
+            precondition(request.url?.path == "/api/public/draw-times" && request.url?.query == "issues=3521718,3000000,9")
+            return Data(#"{"items":[{"issue":3521718,"time":"2026-12-22 18:56:30","digits":[3,5,8],"sum":16},{"issue":3000000,"time":"2023-05-23 12:14:00"},{"issue":9,"time":""}],"last":3521718}"#.utf8)
+        }
+        let times = try await feed.times([3_521_718, 3_000_000, 9])
+        precondition(times == [3_521_718: "12-22 18:56", 3_000_000: "05-23 12:14"])
+    }
+
     static func checkFavoriteScope() {
         for invalid in [[], [-1], [28], [0, 15, 6], [0, 9, 0, 9]] as [[Int]] {
             precondition(!ConditionCatalog.includes(invalid))
@@ -430,6 +496,8 @@ extension LiveFeed {
         checkConditions()
         checkOdds()
         checkFavoriteScope()
+        checkReel()
+        try await checkTimes()
         try Data([0]).write(to: folders[0].appendingPathComponent("stars"))
         precondition(profile.read("stars", fallback: [String]()) == ["07"])
         precondition(LocalProfile(name: "second", root: root).read("stars", fallback: [String]()).isEmpty)

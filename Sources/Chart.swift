@@ -6,7 +6,9 @@ struct GapChart: View {
     let stats: Stats
     let shown: Int
     let latest: Int                     // 最新一期的期号，用来推出每一次开出在哪一期
-    let time: (Int) -> String?          // 期号 → 开奖时间；服务器只给最近 100 期，更早的显示期号
+    let time: (Int) -> String?          // 期号 → 开奖时间，没取到是 nil
+    private let timesLoaded: Int        // 取到了多少期的时间：变了就重画，白卡上的「…」换成时间
+    private let needTime: (Int, [Int]) async -> Void
     @State private var hide: Task<Void, Never>?
     @State private var fading = false
 
@@ -55,7 +57,10 @@ struct GapChart: View {
     private let data: [Int]
     private let peak: Int
 
-    init(stats: Stats, shown: Int, latest: Int, time: @escaping (Int) -> String?) {
+    init(stats: Stats, shown: Int, latest: Int, timesLoaded: Int, time: @escaping (Int) -> String?,
+         needTime: @escaping (Int, [Int]) async -> Void) {
+        self.timesLoaded = timesLoaded
+        self.needTime = needTime
         self.stats = stats
         self.shown = shown
         self.latest = latest
@@ -110,6 +115,14 @@ struct GapChart: View {
                 .gesture(DragGesture(minimumDistance: 0)
                     .onChanged { changed($0, p) }
                     .onEnded { ended($0, p) })
+        }
+        // 停在一根柱子上还没有时间：连同左右各 250 根一起去取
+        .task(id: selected) {
+            guard let i = selected, i < data.count - 1, time(issue(i)) == nil else { return }
+            do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+            var issues = [issue(min(data.count - 2, i + 250))]
+            for j in stride(from: min(data.count - 2, i + 250), to: max(0, i - 248), by: -1) { issues.append(issues[issues.count - 1] - data[j]) }
+            await needTime(issue(i), issues)
         }
         .onDisappear { hold?.cancel(); hide?.cancel(); stopGlide(); drift = nil; touch = nil }
         #if DEBUG
@@ -279,6 +292,9 @@ struct GapChart: View {
                  at: CGPoint(x: size.width - 2, y: fy), anchor: .trailing)
     }
 
+    /// 第 i 根柱子是在哪一期开出的（最后一根是当前遗漏，还没开出）
+    private func issue(_ i: Int) -> Int { latest - stats.current - data[(i + 1)..<max(i + 1, data.count - 1)].reduce(0, +) }
+
     /// 选中那根柱子上方的白卡：第一行开奖时间，下面三栏是次数、间隔、倍数
     private func card(_ ctx: inout GraphicsContext, _ p: Plot, back: CGFloat, selected: Int?) {
         let n = p.data.count
@@ -303,9 +319,7 @@ struct GapChart: View {
         if current {
             title = "当前 · 还没开出"
         } else {
-            var issue = latest - stats.current
-            for j in (i + 1)..<(n - 1) { issue -= p.data[j] }
-            title = time(issue) ?? "第 \(issue) 期"
+            title = time(issue(i)) ?? "…"
         }
         var r = String(format: "%.2f", ratio)
         while r.hasSuffix("0") { r.removeLast() }

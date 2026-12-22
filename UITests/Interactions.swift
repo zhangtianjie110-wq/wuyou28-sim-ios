@@ -275,4 +275,29 @@ final class Interactions: XCTestCase {
         ball.tap()
         XCTAssertTrue(app.descendants(matching: .any)["tail-37"].waitForExistence(timeout: 3))
     }
+
+    /// 出现记录点开：出现时间和网页版一样是「月-日 时:分」
+    @MainActor func testRecordShowsDrawTime() {
+        let app = launch("anarecs")
+        let record = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'record-' AND identifier != 'record-current'")).firstMatch
+        XCTAssertTrue(record.waitForExistence(timeout: 8))
+        for _ in 0..<4 where !record.isHittable { app.swipeUp() }
+        record.tap()
+        XCTAssertTrue(app.staticTexts["下一期和值"].waitForExistence(timeout: 3))
+        let time = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}")).firstMatch
+        XCTAssertTrue(time.waitForExistence(timeout: 5))
+    }
+
+    /// 开奖动画：走真实的取数流程连开两期，每期都先滚动再停住（四个滚动的球标着「开奖中」）
+    @MainActor func testDrawAnimationPlays() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo-draw"]
+        app.launch()
+        let rolling = app.descendants(matching: .any)["reel-3"].firstMatch
+        for _ in 0..<2 {
+            XCTAssertTrue(rolling.waitForExistence(timeout: 40))
+            XCTAssertTrue(rolling.waitForNonExistence(timeout: 20))
+        }
+    }
 }

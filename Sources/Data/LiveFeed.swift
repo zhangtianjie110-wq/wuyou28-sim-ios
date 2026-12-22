@@ -73,6 +73,22 @@ actor LiveFeed {
         return data
     }
 
+    static let timesLimit = 500              // 服务器一次最多查 500 期
+    private struct Times: Decodable {
+        struct Item: Decodable { let issue: Int; let time: String }
+        let items: [Item]
+    }
+
+    /// 期号 → 开奖时间。服务器给的是北京时间「2026-12-22 18:56:30」，只留「12-22 18:56」（和网页版一样）
+    func times(_ issues: [Int]) async throws -> [Int: String] {
+        let data = try await request("/api/public/draw-times?issues=" + issues.map(String.init).joined(separator: ","))
+        var result: [Int: String] = [:]
+        for item in try JSONDecoder().decode(Times.self, from: data).items where item.time.count >= 16 {
+            result[item.issue] = String(item.time.prefix(16).suffix(11))
+        }
+        return result
+    }
+
     private func readPart(_ url: URL) -> Snapshot? {
         guard let bytes = try? Data(contentsOf: url), bytes.count > 32,
               Data(SHA256.hash(data: bytes.dropLast(32))) == bytes.suffix(32),

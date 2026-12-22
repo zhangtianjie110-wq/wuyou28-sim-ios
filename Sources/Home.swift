@@ -144,21 +144,15 @@ struct HomeView: View {
                 }
             }
             .padding(.horizontal, 20).frame(height: 22)
-            GeometryReader { g in
-                HStack(spacing: 0) {
-                    ForEach(0..<4, id: \.self) { i in
-                        Group {
-                            if model.waitingForDraw {
-                                Ball(text: "", hot: i == 3, font: 27)
-                            } else if model.rolling?.issue == last.issue {
-                                RollingBall(text: "\(shown[i])", hot: i == 3,
-                                            distance: g.size.width / 4 * (Double(i) + 0.5) + 39,
-                                            delay: Double(3 - i) * Model.rollStagger)
-                            } else {
-                                Ball(text: "\(shown[i])", hot: i == 3, font: 27)
-                            }
-                        }.frame(maxWidth: .infinity)
-                    }
+            HStack(spacing: 0) {
+                ForEach(0..<4, id: \.self) { i in
+                    Group {
+                        if model.drawing, let reel = model.reel {
+                            ReelBall(reel: reel, ball: i, value: shown[i])
+                        } else {
+                            Ball(text: model.waitingForDraw ? "" : "\(shown[i])", hot: i == 3, font: 27)
+                        }
+                    }.frame(maxWidth: .infinity)
                 }
             }
             .frame(height: 62)
@@ -186,7 +180,8 @@ struct HomeView: View {
     /// 最近 30 期和值（3 行 × 10 个），最新一期是蓝球；点一下去分析这个和值
     private var sums: some View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 10), spacing: 12) {
-            ForEach(Array(model.draws.prefix(30).enumerated()), id: \.element.id) { i, d in
+            // 号码还在滚的时候先不放最新一期，停住以后再落进来
+            ForEach(Array(model.draws.dropFirst(model.rolling == nil ? 0 : 1).prefix(30).enumerated()), id: \.element.id) { i, d in
                 Button {
                     Haptics.selection()
                     model.analyse([d.sum])
@@ -208,7 +203,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("遗漏").font(.system(size: 17, weight: .bold)).padding(.horizontal, 4)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 12) {
-                ForEach(model.missItems()) { x in
+                ForEach(model.shownMisses) { x in
                     let percent = Int((Double(x.current) / oddsValue([x.id]) * 100).rounded())
                     let tier = Tier.of(percent)
                     Button {
@@ -291,18 +286,41 @@ struct PulsingDot: View {
     }
 }
 
-/// 从卡片左边滚进自己的位置
-struct RollingBall: View {
-    let text: String
-    let hot: Bool
-    let distance: Double
-    let delay: Double
-    @State private var arrived = false
+/// 数字在球里一直滚，结果到了逐个停住（见 DrawReel）。球本身不重画，每帧只动里面的两个数字
+struct ReelBall: View {
+    let reel: DrawReel
+    let ball: Int
+    let value: Int
+    private let size: CGFloat = 62
     var body: some View {
-        Ball(text: text, hot: hot, font: 27)
-            .rotationEffect(.radians(arrived ? 0 : -distance / 31))
-            .offset(x: arrived ? 0 : -distance)
-            .onAppear { withAnimation(.timingCurve(0.22, 0.7, 0.3, 1, duration: Model.rollDuration).delay(delay)) { arrived = true } }
+        let hot = ball == 3
+        TimelineView(.animation) { time in
+            let f = reel.frame(ball, value: value, at: time.date)
+            let whole = Int(f.position.rounded(.down)), part = f.position - Double(whole)
+            Ball(text: "", hot: hot, font: 27)
+                .overlay {
+                    ZStack {
+                        number(whole, speed: f.speed).offset(y: part * size * 0.82)
+                        number(whole + 1, speed: f.speed).offset(y: (part - 1) * size * 0.82)
+                    }
+                    .frame(width: size - 2, height: size - 2)
+                    .foregroundStyle(hot ? Color.white : Theme.blue)
+                    .mask(LinearGradient(stops: [.init(color: .clear, location: 0.04), .init(color: .black, location: 0.32),
+                                                 .init(color: .black, location: 0.68), .init(color: .clear, location: 0.96)],
+                                         startPoint: .top, endPoint: .bottom))
+                    .clipShape(Circle())
+                    .opacity(1 - f.speed * 0.022)
+                }
+                .scaleEffect(f.scale)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("开奖中")
+        .accessibilityIdentifier("reel-\(ball)")
+    }
+
+    private func number(_ n: Int, speed: Double) -> some View {
+        Text(String(n % DrawReel.count(ball))).font(.system(size: 27, weight: .bold)).monospacedDigit()
+            .scaleEffect(y: 1 + speed * 0.012)
     }
 }
 
