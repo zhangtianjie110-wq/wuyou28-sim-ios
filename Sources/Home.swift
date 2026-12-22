@@ -253,6 +253,7 @@ struct HomeView: View {
                             Text("\(percent)%").font(.system(size: 11, weight: tier > 0 ? .heavy : .medium))
                                 .foregroundStyle(tier > 0 ? Tier.text[tier] : Theme.muted)
                                 .lineLimit(1).minimumScaleFactor(0.7)
+                                .offset(x: 2.5)     // 「%」把数字挤到左边：往右挪四分之一个字，和上面的号码对齐（同网页版）
                         }
                     }
                     .buttonStyle(PressStyle())

@@ -317,6 +317,7 @@ private struct CondCell: View {
             TierBall(text: text, size: 38, tier: tier, font: font)
             Text("\(Int((multiple * 100).rounded()))%").font(.system(size: 13, weight: .bold)).monospacedDigit()
                 .foregroundStyle(Tier.text[tier])
+                .offset(x: 3)       // 和首页遗漏一样，数字对齐上面的号码
         }
         .frame(maxWidth: .infinity).frame(height: 74)
         .contentShape(Rectangle())
