@@ -22,13 +22,18 @@ final class LockShots: XCTestCase {
     }
     @MainActor func testShots() {
         let app = XCUIApplication()
-        app.launchArguments = ["-shot", "late", "lock"]; app.launch(); sleep(6)
-        round("late")
-        app.launchArguments = ["-shot", "home", "lock"]; app.launch(); sleep(6)
+        app.launchArguments = ["-shot", "home", "lock"]
+        let start = Date()
+        func until(_ t: Double) { let left = t - Date().timeIntervalSince(start); print("SHOT at", Date().timeIntervalSince(start)); if left > 0 { Thread.sleep(forTimeInterval: left) } }
+        app.launch(); sleep(5)
         round("run")
-        sleep(150)
-        round("t150")
-        sleep(100)
-        round("t250")
+        until(90)
+        round("zero")
+        until(175)
+        round("stale")
+        for name in ["late", "maint"] {
+            app.launchArguments = ["-shot", name, "lock"]; app.launch(); sleep(5)
+            round(name)
+        }
     }
 }
