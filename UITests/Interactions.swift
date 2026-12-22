@@ -48,8 +48,64 @@ final class Interactions: XCTestCase {
         app.buttons["全部"].tap()
         XCTAssertTrue(row.waitForExistence(timeout: 3))
         XCTAssertFalse(remove.exists)
+        // 点消息：打开开出的那个组合，回来时已经是已读
         row.tap()
+        XCTAssertTrue(app.staticTexts["出现记录"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["03"].exists && app.buttons["15"].exists)
+        app.tabBars.buttons["首页"].tap()
+        app.buttons["消息中心"].tap()
         XCTAssertTrue(app.staticTexts["已查看"].waitForExistence(timeout: 3))
+    }
+
+    /// 长按消息清空全部
+    @MainActor func testClearMessages() {
+        let app = launch("msg")
+        let row = app.staticTexts["0315 收藏开奖"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["清空全部消息"].waitForExistence(timeout: 3))
+        app.buttons["清空全部消息"].tap()
+        XCTAssertTrue(app.buttons["清空"].waitForExistence(timeout: 3))
+        app.buttons["清空"].tap()
+        XCTAssertTrue(app.staticTexts["暂时没有消息"].waitForExistence(timeout: 3))
+    }
+
+    /// 断网：开奖卡说明断网，下面的遗漏照常能看能点
+    @MainActor func testOfflineKeepsData() {
+        let app = launch("offline")
+        XCTAssertTrue(app.staticTexts["网络连接失败"].waitForExistence(timeout: 5))
+        let ball = app.buttons["miss-13"]
+        XCTAssertTrue(ball.waitForExistence(timeout: 3))
+        ball.tap()
+        XCTAssertTrue(app.staticTexts["出现记录"].waitForExistence(timeout: 3))
+    }
+
+    /// 不在条件库里的收藏也显示在收藏页
+    @MainActor func testAnyFavoriteIsListed() {
+        let app = launch("condfav")
+        XCTAssertTrue(app.descendants(matching: .any)["fav-03 15"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["fav-07 07 07"].firstMatch.exists)
+    }
+
+    /// 从标题往下拖也能关掉面板
+    @MainActor func testDismissFilterByTitle() {
+        let app = launch("filter")
+        let title = app.staticTexts["筛选条件"]
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 220)))
+        XCTAssertTrue(title.waitForNonExistence(timeout: 3))
+    }
+
+    /// 键盘上的「下一项」跳到密码，「前往」直接登录
+    @MainActor func testLoginByReturnKey() {
+        let app = launch("login")
+        let name = app.textFields["请输入账号"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("demo01\n")
+        app.secureTextFields["请输入密码"].typeText("demo1234567\n")
+        XCTAssertTrue(app.tabBars.buttons["条件"].waitForExistence(timeout: 8))
     }
 
     @MainActor func testHomeStatusScreens() {

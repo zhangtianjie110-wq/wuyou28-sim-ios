@@ -152,12 +152,13 @@ struct PageTitle: View {
     let title: String
     var icon: String?
     var active = false
+    var label = ""              // 旁白读的按钮名字
     var action: () -> Void = {}
     var body: some View {
         HStack {
             Text(title).font(.system(size: 28, weight: .heavy))
             Spacer()
-            if let icon { RoundButton(icon: icon, active: active, action: action) }
+            if let icon { RoundButton(icon: icon, active: active, action: action).accessibilityLabel(label) }
         }
         .padding(.horizontal, 4).frame(height: 56)
     }
@@ -205,7 +206,7 @@ struct SegmentBar: View {
                             }
                         }
                         .contentShape(Rectangle())
-                }.buttonStyle(.plain)
+                }.buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
             }
         }
         .padding(4).card(22)

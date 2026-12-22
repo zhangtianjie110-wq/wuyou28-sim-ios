@@ -420,6 +420,19 @@ final class Model {
         armLoadWatchdog()
     }
 
+    /// 首页下拉刷新：等这次更新完（最多十来秒，断网马上结束）
+    func pullRefresh() async {
+        if polling == nil {
+            refreshRequested = true
+            pollIfNeeded()
+        }
+        // 至少转 0.4 秒，更新太快时不会一闪而过
+        let started = Date()
+        while Date().timeIntervalSince(started) < 0.4 || (polling != nil && Date().timeIntervalSince(started) < 12) {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
+    }
+
     /// 第一次进首页时用系统自带的框问通知权限（iOS 只会弹这一次）
     func askNotification(requestIfNeeded: Bool = true) async {
         #if DEBUG

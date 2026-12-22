@@ -36,6 +36,8 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         CFBundleDevelopmentRegion: zh_CN
         UILaunchScreen: {}
+        # Pro 机型允许 120Hz 动画（开奖滚轮、走势图）
+        CADisableMinimumFrameDurationOnPhone: true
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
   # 锁屏和灵动岛
   Wuyou28Lock:

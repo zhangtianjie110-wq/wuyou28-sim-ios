@@ -25,6 +25,7 @@ struct HomeView: View {
             .padding(.horizontal, 16).padding(.bottom, 16)
         }
         .scrollIndicators(.hidden)
+        .refreshable { await model.pullRefresh() }
         .scrollClipDisabled()
         .zIndex(-1)
         // 只裁掉顶部（留 10 点给阴影），其它方向不裁。用矩形裁剪代替 mask，滚动时不用每帧离屏渲染

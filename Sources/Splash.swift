@@ -13,11 +13,13 @@ struct SplashView: View {
     private struct Dot { let x: CGFloat; let y: CGFloat; let color: Color }
     private let side: CGFloat = 180
     private let cells = 36
+    /// 比原来快 1.6 倍：同样的动画，图标聚好从 1.8 秒缩短到约 1.1 秒
+    private static let pace = 1.6
 
     var body: some View {
         TimelineView(.animation) { timeline in
             Canvas { ctx, size in
-                draw(&ctx, size, timeline.date.timeIntervalSince(start) * 1000)
+                draw(&ctx, size, timeline.date.timeIntervalSince(start) * 1000 * Self.pace)
             } symbols: {
                 Image("LaunchIcon").resizable().frame(width: side, height: side).tag(0)
             }
@@ -30,12 +32,12 @@ struct SplashView: View {
         .task {
             dots = sample()
             start = Date()
-            // 图标聚好（1.8 秒）后，数据一就绪就进；数据慢的话最多还是播满 2.35 秒
-            try? await Task.sleep(for: .milliseconds(1800))
+            // 图标聚好后，数据一就绪就进；数据慢的话最多播满约 1.5 秒
+            try? await Task.sleep(for: .milliseconds(Int(1800 / Self.pace)))
             guard !Task.isCancelled else { return }
             formed = true
             if ready { return done() }
-            try? await Task.sleep(for: .milliseconds(550))
+            try? await Task.sleep(for: .milliseconds(Int(550 / Self.pace)))
             if !Task.isCancelled { done() }
         }
         .onChange(of: ready) { _, now in if now && formed { done() } }

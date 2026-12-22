@@ -7,7 +7,7 @@ struct AnalysisView: View {
         let s = model.analysisStats()
         ScrollView {
             VStack(spacing: 10) {
-                PageTitle(title: "分析", icon: "ic-star", action: { model.toggleStar() })
+                PageTitle(title: "分析", icon: "ic-star", label: model.starred.contains(model.key) ? "取消收藏" : "收藏", action: { model.toggleStar() })
                     .overlay(alignment: .trailing) {
                         if model.starred.contains(model.key) {
                             Image(systemName: "star.fill").font(.system(size: 19)).foregroundStyle(Theme.blue)
@@ -126,14 +126,13 @@ struct AnalysisView: View {
             .frame(height: 46)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 8) {
                 ForEach(list) { o in
-                    RecordBall(occurrence: o)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            model.record = o
-                            model.open(.record)
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isButton)
+                    Button {
+                        model.record = o
+                        model.open(.record)
+                    } label: {
+                        RecordBall(occurrence: o).contentShape(Rectangle())
+                    }
+                        .buttonStyle(PressStyle())
                         .accessibilityIdentifier(o.seq.map { "record-\($0)" } ?? "record-current")
                 }
             }

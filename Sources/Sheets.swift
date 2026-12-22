@@ -36,33 +36,44 @@ struct SheetLayer: View {
 struct BottomPanel<Content: View>: View {
     @Environment(Model.self) private var model
     var title: String?
+    var dragAll = true          // 整个面板都能往下拖着关；里面有滚轮的只有头部能拖
     @ViewBuilder var content: () -> Content
     @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.25))) private var pull: CGFloat = 0
+    /// 往下拖可以关闭（不保存改动）
+    private var drag: some Gesture {
+        DragGesture(coordinateSpace: .global)
+            .updating($pull) { value, offset, _ in offset = max(0, value.translation.height) }
+            .onEnded { v in
+                // 拖过 90 点，或者往下快速一甩，都关闭（和系统面板一样）
+                if v.translation.height > 90 || (v.translation.height > 24 && v.velocity.height > 700) { model.close() }
+            }
+    }
+
     var body: some View {
         VStack(spacing: 14) {
-            // 按住小横条往下拖可以关闭（不保存改动）
-            Capsule().fill(Theme.muted.opacity(0.4)).frame(width: 36, height: 5)
-                .frame(maxWidth: .infinity).padding(.vertical, 6).contentShape(Rectangle()).padding(.vertical, -6)
-                .gesture(DragGesture(coordinateSpace: .global)
-                    .updating($pull) { value, offset, _ in offset = max(0, value.translation.height) }
-                    .onEnded { v in
-                        // 拖过 90 点，或者往下快速一甩，都关闭（和系统面板一样）
-                        if v.translation.height > 90 || (v.translation.height > 24 && v.velocity.height > 700) { model.close() }
-                    })
-                .accessibilityElement(children: .ignore)
-                .accessibilityIdentifier("panel-grip")
-            if let title {
-                HStack {
-                    Text(title).font(.system(size: 19, weight: .bold))
-                    Spacer()
-                    Button { model.close() } label: {
-                        Icon("ic-x", 17).frame(width: 32, height: 32).background(Theme.line, in: Circle())
-                    }.buttonStyle(.plain)
+            VStack(spacing: 14) {
+                Capsule().fill(Theme.muted.opacity(0.4)).frame(width: 36, height: 5)
+                    .frame(maxWidth: .infinity).padding(.vertical, 6).contentShape(Rectangle()).padding(.vertical, -6)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityIdentifier("panel-grip")
+                if let title {
+                    HStack {
+                        Text(title).font(.system(size: 19, weight: .bold))
+                        Spacer()
+                        Button { model.close() } label: {
+                            Icon("ic-x", 17).frame(width: 32, height: 32).background(Theme.line, in: Circle())
+                                .contentShape(Rectangle().inset(by: -6))
+                        }.buttonStyle(.plain).accessibilityLabel("关闭")
+                    }
                 }
             }
+            .contentShape(Rectangle())
+            .gesture(drag, including: dragAll ? .subviews : .all)
             content()
         }
         .padding(.horizontal, 16).padding(.top, 10).padding(.bottom, 24)
+        .contentShape(Rectangle())
+        .gesture(drag, including: dragAll ? .all : .subviews)
         .glassEffect(.regular.tint(Theme.bg.opacity(0.75)), in: RoundedRectangle(cornerRadius: 40, style: .continuous))
         .offset(y: pull)
     }
@@ -123,8 +134,8 @@ struct Keypad: View {
             HStack {
                 Text("选择号码").font(.system(size: 19, weight: .bold))
                 Spacer()
-                Button(action: close) { Image(systemName: "xmark").font(.system(size: 16, weight: .medium)).frame(width: 30, height: 30) }
-                    .buttonStyle(.plain)
+                Button(action: close) { Image(systemName: "xmark").font(.system(size: 16, weight: .medium)).frame(width: 30, height: 30).contentShape(Rectangle().inset(by: -7)) }
+                    .buttonStyle(.plain).accessibilityLabel("关闭")
             }
             HStack(spacing: 8) {
                 ForEach(draft.indices, id: \.self) { i in
