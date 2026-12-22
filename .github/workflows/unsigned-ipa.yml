@@ -39,6 +39,7 @@ jobs:
           test "$(plutil -extract NSSupportsLiveActivities raw "$app/Info.plist")" = true
           test "$(plutil -extract NSExtension.NSExtensionPointIdentifier raw "$widget/Info.plist")" = com.apple.widgetkit-extension
           cmp "$GITHUB_WORKSPACE/Resources/ConditionIDs.txt" "$app/ConditionIDs.txt"
+          cmp "$GITHUB_WORKSPACE/Resources/History.bin" "$app/History.bin"
           shasum -a 256 "$name-unsigned.ipa" | tee "$name.sha256"
       - uses: actions/upload-artifact@v4
         with:

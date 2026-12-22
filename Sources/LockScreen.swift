@@ -8,13 +8,19 @@ extension Model {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-shot") && !args.contains("lock") { return }
         #endif
-        guard loggedIn, !loading, !offline, let last = draws.first,
+        if !loggedIn {      // 退出登录后，锁屏上不再留着
+            for activity in Activity<DrawActivityAttributes>.activities {
+                Task { await activity.end(nil, dismissalPolicy: .immediate) }
+            }
+            return
+        }
+        guard !loading, !offline, let last = draws.first,
               ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let next = deadline == .distantPast ? Date().addingTimeInterval(Double(max(1, seconds))) : deadline
         let state = DrawActivityAttributes.ContentState(
             phase: maintenance > 0 ? .maintenance : late ? .late : .normal,
             issue: last.issue, digits: last.digits,
-            openedAt: next.addingTimeInterval(-Double(Model.interval)), nextAt: next,
+            openedAt: min(Date(), next.addingTimeInterval(-Double(Model.interval))), nextAt: next,     // 离开奖超过一期时，倒计时也要马上走
             resume: maintenance > 0 ? maintenanceEnd : "")
         let content = ActivityContent(state: state, staleDate: late ? nil : next.addingTimeInterval(DrawTiming.grace))
         let existing = Activity<DrawActivityAttributes>.activities.filter { $0.activityState == .active || $0.activityState == .stale }

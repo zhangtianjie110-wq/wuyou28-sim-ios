@@ -7,6 +7,7 @@ struct MessagesView: View {
     // 正在被手指拖着的那一条；手势结束或被滚动打断都会自动复位
     @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.3)))
     private var dragging: Drag?
+    @State private var clearing = false
     private struct Drag { let id: UUID; let dx: CGFloat }
 
     var body: some View {
@@ -21,14 +22,10 @@ struct MessagesView: View {
             BackBar(title: "消息中心", back: { model.go(tab: .home) }) {
                 Button {
                     opened = nil
-                    if model.messages.contains(where: \.unread) {
-                        var updated = model.messages
-                        for index in updated.indices { updated[index].unread = false }
-                        model.messages = updated
-                    }
+                    model.readAllMessages()
                     model.show("已全部标为已读")
                 } label: {
-                    Text("全部已读").font(.system(size: 13, weight: .bold)).foregroundStyle(groups.isEmpty ? Theme.muted : Theme.blue)
+                    Text("全部已读").scaledFont(13, .bold).foregroundStyle(groups.isEmpty ? Theme.muted : Theme.blue)
                 }.buttonStyle(.plain)
             }
             SegmentBar(items: ["全部", "收藏开奖", "系统消息"], selected: kind) { opened = nil; kind = $0 }
@@ -47,11 +44,19 @@ struct MessagesView: View {
                 .scrollIndicators(.hidden)
             }
         }
+        .task { await model.syncMessages() }       // 打开时看一眼别的手机、网页上的已读和删除
+        .confirmationDialog("清空全部消息？", isPresented: $clearing, titleVisibility: .visible) {
+            Button("清空", role: .destructive) {
+                opened = nil
+                model.clearMessages()
+                model.show("已清空")
+            }
+        } message: { Text("清空后不能恢复") }
     }
 
     @ViewBuilder private func group(_ title: String, _ items: [Message]) -> some View {
         if !items.isEmpty {
-            Text(title).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.muted).padding(.leading, 14)
+            Text(title).scaledFont(13, .bold).foregroundStyle(Theme.muted).padding(.leading, 14)
             ForEach(items) { row($0) }
         }
     }
@@ -71,10 +76,10 @@ struct MessagesView: View {
             if open || live < 0 {
                 Button {
                     opened = nil
-                    model.messages.removeAll { $0.id == m.id }
+                    model.deleteMessage(m)
                     model.show("已删除")
                 } label: {
-                    VStack(spacing: 4) { Icon("ic-trash-2", 20); Text("删除").font(.system(size: 13, weight: .semibold)) }
+                    VStack(spacing: 4) { Icon("ic-trash-2", 20); Text("删除").scaledFont(13, .semibold) }
                         .foregroundStyle(.white).frame(width: 80, height: 78)
                         .background(Color(0xe5484d, 0xe5484d), in: RoundedRectangle(cornerRadius: 30, style: .continuous))
                 }.buttonStyle(.plain).zIndex(1)
@@ -87,21 +92,32 @@ struct MessagesView: View {
                     Icon("ic-bell", 20).frame(width: 44, height: 44).background(Theme.white, in: Circle())
                 }
                 VStack(alignment: .leading, spacing: 5) {
-                    Text(m.title).font(.system(size: 15, weight: .bold))
-                    Text(m.detail).font(.system(size: 13)).foregroundStyle(Theme.muted).lineLimit(1)
+                    Text(m.title).scaledFont(15, .bold)
+                    Text(m.detail).scaledFont(13).foregroundStyle(Theme.muted).lineLimit(1)
                 }
                 Spacer(minLength: 6)
                 VStack(alignment: .trailing, spacing: 10) {
-                    Text(m.date, format: .dateTime.hour().minute()).font(.system(size: 11)).foregroundStyle(Theme.muted)
+                    Text(m.date, format: .dateTime.hour().minute()).scaledFont(11).foregroundStyle(Theme.muted)
                     if m.unread { Circle().fill(Theme.blue).frame(width: 8, height: 8) }
-                    else { Text("已查看").font(.system(size: 11)).foregroundStyle(Theme.muted) }
+                    else { Text("已查看").scaledFont(11).foregroundStyle(Theme.muted) }
                 }
             }
             .padding(.horizontal, 18).frame(height: 78).card(30)
             .contentShape(Rectangle())
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 30, style: .continuous))
+            .contextMenu {
+                if m.unread {
+                    Button { model.readMessage(m) } label: { Label("标为已读", systemImage: "envelope.open") }
+                }
+                Button(role: .destructive) {
+                    model.deleteMessage(m)
+                    model.show("已删除")
+                } label: { Label("删除", systemImage: "trash") }
+                Button(role: .destructive) { clearing = true } label: { Label("清空全部消息", systemImage: "trash.slash") }
+            }
             .onTapGesture {
                 if opened != nil { withAnimation { opened = nil }; return }
-                if let i = model.messages.firstIndex(where: { $0.id == m.id }) { model.messages[i].unread = false }
+                model.openMessage(m)
             }
             // 左滑删除：手指拖到哪，消息就跟到哪；松手按速度和位置决定弹开还是收回
             .simultaneousGesture(DragGesture(minimumDistance: 20, coordinateSpace: .global)

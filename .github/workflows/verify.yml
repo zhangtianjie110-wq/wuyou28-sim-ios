@@ -51,6 +51,7 @@ jobs:
             app="$RUNNER_TEMP/check/Build/Products/$config-iphonesimulator/Wuyou28Sim.app"
             test -d "$app/PlugIns/Wuyou28Lock.appex"
             cmp Resources/ConditionIDs.txt "$app/ConditionIDs.txt"
+            cmp Resources/History.bin "$app/History.bin"
           done
       - name: Check device compilation without signing
         run: |
@@ -61,6 +62,7 @@ jobs:
           test -x "$app/Wuyou28Sim"
           test -x "$widget/Wuyou28Lock"
           cmp Resources/ConditionIDs.txt "$app/ConditionIDs.txt"
+          cmp Resources/History.bin "$app/History.bin"
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.wuyou28.sim
           test "$(plutil -extract CFBundleIdentifier raw "$widget/Info.plist")" = com.wuyou28.sim.lock
           test "$(plutil -extract NSSupportsLiveActivities raw "$app/Info.plist")" = true

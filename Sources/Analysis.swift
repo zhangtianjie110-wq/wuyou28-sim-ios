@@ -7,10 +7,10 @@ struct AnalysisView: View {
         let s = model.analysisStats()
         ScrollView {
             VStack(spacing: 10) {
-                PageTitle(title: "分析", icon: "ic-star", action: { model.toggleStar() })
+                PageTitle(title: "分析", icon: "ic-star", label: model.starred.contains(model.key) ? "取消收藏" : "收藏", action: { model.toggleStar() })
                     .overlay(alignment: .trailing) {
                         if model.starred.contains(model.key) {
-                            Image(systemName: "star.fill").font(.system(size: 19)).foregroundStyle(Theme.blue)
+                            Image(systemName: "star.fill").scaledFont(19).foregroundStyle(Theme.blue)
                                 .frame(width: 42, height: 42).padding(.trailing, 4)
                                 .background(Circle().fill(Theme.white).padding(.trailing, 4))
                                 .allowsHitTesting(false)
@@ -75,10 +75,10 @@ struct AnalysisView: View {
         VStack(spacing: 8) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("当前遗漏").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+                    Text("当前遗漏").scaledFont(11.5).foregroundStyle(Theme.muted)
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(String(s.current)).font(.system(size: 32, weight: .bold)).monospacedDigit()
-                        Text("期").font(.system(size: 14, weight: .bold))
+                        Text(String(s.current)).scaledFont(32, .bold).monospacedDigit()
+                        Text("期").scaledFont(14, .bold)
                     }.foregroundStyle(Theme.blue)
                 }
                 Spacer()
@@ -86,10 +86,11 @@ struct AnalysisView: View {
                     PillLabel(text: model.count == 0 ? "全部" : "最近 \(model.count) 次")
                 }.buttonStyle(PressStyle())
             }
-            GapChart(stats: s, shown: model.count == 0 ? s.gaps.count : model.count,
-                     latest: model.latestIssue, time: model.drawTime)
+            GapChart(stats: s, shown: model.count == 0 ? s.gaps.count : model.count, odds: model.analysisOdds,
+                     latest: model.latestIssue, timesLoaded: model.timesLoaded, time: model.drawTime,
+                     needTime: { await model.waitForTime($0, near: $1) })
                 .id("\(model.key)-\(model.count)")
-                .frame(height: 200)
+                .frame(height: 258)
         }
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 10)
         .card(30)
@@ -100,8 +101,8 @@ struct AnalysisView: View {
         return HStack(spacing: 8) {
             ForEach(items.indices, id: \.self) { i in
                 VStack(spacing: 2) {
-                    Text(items[i].0).font(.system(size: 11)).foregroundStyle(Theme.muted)
-                    Text(items[i].1).font(.system(size: 18, weight: .bold)).monospacedDigit()
+                    Text(items[i].0).scaledFont(11).foregroundStyle(Theme.muted)
+                    Text(items[i].1).scaledFont(18, .bold).monospacedDigit()
                         .foregroundStyle(Theme.blue).lineLimit(1).minimumScaleFactor(0.5)
                 }
                 .padding(.horizontal, 4)
@@ -114,9 +115,10 @@ struct AnalysisView: View {
     /// 出现记录：七列号码球，球里是百分比（间隔 ÷ 赔率），当前那颗右上角有标记；第几次点开详情看
     private func records(_ s: Stats) -> some View {
         let list = model.occurrences(s, limit: model.records)
+        let issues = list.filter { $0.seq != nil }.map(\.issue)
         return VStack(spacing: 6) {
             HStack {
-                Text("出现记录").font(.system(size: 16, weight: .bold))
+                Text("出现记录").scaledFont(16, .bold)
                 Spacer()
                 Button { model.open(.records) } label: { PillLabel(text: "最近 \(model.records) 次") }
                     .buttonStyle(PressStyle())
@@ -124,20 +126,21 @@ struct AnalysisView: View {
             .frame(height: 46)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 8) {
                 ForEach(list) { o in
-                    RecordBall(occurrence: o)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            model.record = o
-                            model.open(.record)
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityAddTraits(.isButton)
+                    Button {
+                        model.record = o
+                        model.open(.record)
+                    } label: {
+                        RecordBall(occurrence: o).contentShape(Rectangle())
+                    }
+                        .buttonStyle(PressStyle())
                         .accessibilityIdentifier(o.seq.map { "record-\($0)" } ?? "record-current")
                 }
             }
         }
         .padding(.horizontal, 16).padding(.top, 6).padding(.bottom, 16)
         .card(30)
+        // 先把这些期的开奖时间取好，点开就能看到
+        .task(id: issues) { await model.loadTimes(issues) }
     }
 }
 
@@ -153,7 +156,7 @@ struct RecordBall: View {
                 // 序号不在球上显示，点开弹窗里有；只给「当前」那颗加标记
                 if current {
                     Text("当前")
-                        .font(.system(size: 8, weight: .heavy))
+                        .scaledFont(8, .heavy)
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 4).frame(minWidth: 20).frame(height: 13)
                         .background(Theme.blue, in: Capsule())
@@ -165,7 +168,7 @@ struct RecordBall: View {
     }
 }
 
-/// 点开一条出现记录：序号、出现时间、内容、间隔、概率和下一期和值
+/// 点开一条出现记录：序号、出现时间、内容、间隔、间隔 ÷ 赔率和下一期和值
 struct RecordPanel: View {
     @Environment(Model.self) private var model
     let occurrence: Occurrence
@@ -173,15 +176,16 @@ struct RecordPanel: View {
         let o = occurrence
         BottomPanel(title: o.seq.map { "第 \($0) 次" } ?? "当前") {
             TierBall(text: "\(o.percent)%", size: 68, tier: Tier.of(o.percent), font: 17)
+                .task(id: o.issue) { if o.seq != nil { await model.waitForTime(o.issue) } }
             VStack(spacing: 0) {
                 row("序号", Text(o.seq.map(String.init) ?? "当前"))
-                row("出现时间", Text(o.seq == nil ? "还没开出" : model.drawTime(o.issue) ?? "第 \(o.issue) 期"))
+                row("出现时间", Text(o.seq == nil ? "还没开出" : model.drawTime(o.issue) ?? "…"))
                 row("内容", Text(content))
                 row("间隔", Text("\(o.gap) 期"))
-                row("概率", Text("\(o.percent)%").foregroundStyle(Tier.color(o.percent)))
+                row("间隔 ÷ 赔率", Text("\(o.percent)%").foregroundStyle(Tier.color(o.percent)))
                 // 下一期只看和值，放在列表最后一行
                 HStack {
-                    Text("下一期和值").font(.system(size: 13.5)).foregroundStyle(Theme.muted)
+                    Text("下一期和值").scaledFont(13.5).foregroundStyle(Theme.muted)
                     Spacer()
                     next
                 }
@@ -199,7 +203,7 @@ struct RecordPanel: View {
     @ViewBuilder private var next: some View {
         let issue = occurrence.issue + 1
         if occurrence.seq == nil || issue > model.latestIssue {
-            Text("还没开奖").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.blue)
+            Text("还没开奖").scaledFont(14, .bold).foregroundStyle(Theme.blue)
         } else if let sum = model.sum(at: issue) {
             Ball(text: String(format: "%02d", sum), size: 36, hot: true, font: 15)
         }
@@ -207,9 +211,9 @@ struct RecordPanel: View {
 
     private func row(_ title: String, _ value: Text, last: Bool = false) -> some View {
         HStack {
-            Text(title).font(.system(size: 13.5)).foregroundStyle(Theme.muted)
+            Text(title).scaledFont(13.5).foregroundStyle(Theme.muted)
             Spacer()
-            value.font(.system(size: 14, weight: .bold)).monospacedDigit()
+            value.scaledFont(14, .bold).monospacedDigit()
         }
         .padding(.horizontal, 14).frame(height: 48)
         .overlay(alignment: .bottom) { if !last { Theme.line.frame(height: 1) } }

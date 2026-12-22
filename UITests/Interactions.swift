@@ -48,8 +48,64 @@ final class Interactions: XCTestCase {
         app.buttons["全部"].tap()
         XCTAssertTrue(row.waitForExistence(timeout: 3))
         XCTAssertFalse(remove.exists)
+        // 点消息：打开开出的那个组合，回来时已经是已读
         row.tap()
+        XCTAssertTrue(app.staticTexts["出现记录"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["03"].exists && app.buttons["15"].exists)
+        app.tabBars.buttons["首页"].tap()
+        app.buttons["消息中心"].tap()
         XCTAssertTrue(app.staticTexts["已查看"].waitForExistence(timeout: 3))
+    }
+
+    /// 长按消息清空全部
+    @MainActor func testClearMessages() {
+        let app = launch("msg")
+        let row = app.staticTexts["0315 收藏开奖"]
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        row.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["清空全部消息"].waitForExistence(timeout: 15))     // 模拟器第一次弹长按菜单要好几秒
+        app.buttons["清空全部消息"].tap()
+        XCTAssertTrue(app.buttons["清空"].waitForExistence(timeout: 8))
+        app.buttons["清空"].tap()
+        XCTAssertTrue(app.staticTexts["暂时没有消息"].waitForExistence(timeout: 3))
+    }
+
+    /// 断网：开奖卡说明断网，下面的遗漏照常能看能点
+    @MainActor func testOfflineKeepsData() {
+        let app = launch("offline")
+        XCTAssertTrue(app.staticTexts["网络连接失败"].waitForExistence(timeout: 5))
+        let ball = app.buttons["miss-13"]
+        XCTAssertTrue(ball.waitForExistence(timeout: 3))
+        ball.tap()
+        XCTAssertTrue(app.staticTexts["出现记录"].waitForExistence(timeout: 3))
+    }
+
+    /// 不在条件库里的收藏也显示在收藏页
+    @MainActor func testAnyFavoriteIsListed() {
+        let app = launch("condfav")
+        XCTAssertTrue(app.descendants(matching: .any)["fav-03 15"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.descendants(matching: .any)["fav-07 07 07"].firstMatch.exists)
+    }
+
+    /// 从标题往下拖也能关掉面板
+    @MainActor func testDismissFilterByTitle() {
+        let app = launch("filter")
+        let title = app.staticTexts["筛选条件"]
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 220)))
+        XCTAssertTrue(title.waitForNonExistence(timeout: 3))
+    }
+
+    /// 键盘上的「下一项」跳到密码，「前往」直接登录
+    @MainActor func testLoginByReturnKey() {
+        let app = launch("login")
+        let name = app.textFields["请输入账号"]
+        XCTAssertTrue(name.waitForExistence(timeout: 5))
+        name.tap()
+        name.typeText("demo01\n")
+        app.secureTextFields["请输入密码"].typeText("demo1234567\n")
+        XCTAssertTrue(app.tabBars.buttons["条件"].waitForExistence(timeout: 8))
     }
 
     @MainActor func testHomeStatusScreens() {
@@ -94,9 +150,10 @@ final class Interactions: XCTestCase {
         let star = app.coordinate(withNormalizedOffset: .zero).withOffset(
             CGVector(dx: app.frame.width - 41, dy: title.frame.midY - app.frame.minY))
         star.tap()
-        XCTAssertTrue(app.staticTexts["已取消收藏"].waitForExistence(timeout: 2))
+        // 看星标真的变了；提示只停 1.8 秒，慢的模拟器上抓不到
+        XCTAssertTrue(app.buttons["收藏"].waitForExistence(timeout: 10))
         star.tap()
-        XCTAssertTrue(app.staticTexts["已收藏组合 07 07 07"].waitForExistence(timeout: 2))
+        XCTAssertTrue(app.buttons["取消收藏"].waitForExistence(timeout: 10))
         let record = app.descendants(matching: .any)["record-current"].firstMatch
         for _ in 0..<4 where !record.isHittable { app.swipeUp() }
         record.tap()
@@ -120,6 +177,20 @@ final class Interactions: XCTestCase {
         search.typeText("0315")
         XCTAssertTrue(app.staticTexts["0315"].firstMatch.waitForExistence(timeout: 4))
         XCTAssertFalse(app.staticTexts["全部条件"].exists)
+    }
+
+    /// 条件页滑下去以后，再点一次底栏「条件」回到顶部
+    @MainActor func testRetapScrollsConditionsToTop() {
+        let app = launch("cond")
+        let cell = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'cond-'")).firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 8))
+        let top = app.descendants(matching: .any)[cell.identifier].firstMatch
+        for _ in 0..<3 { app.swipeUp(velocity: .fast) }
+        XCTAssertFalse(top.exists && top.isHittable)
+        app.tabBars.buttons["条件"].tap()
+        XCTAssertTrue(top.waitForExistence(timeout: 4))
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: top)
+        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 4), .completed)
     }
 
     @MainActor func testTailConditionOpensAnalysis() {
@@ -159,6 +230,9 @@ final class Interactions: XCTestCase {
 
     @MainActor private func type(_ field: XCUIElement, _ text: String) {
         field.tap()
+        // 键盘刚弹出时页面还在往上移，点的位置可能已经不是这个输入框，没点中就再点一次
+        let focused = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hasKeyboardFocus == true"), object: field)
+        if XCTWaiter().wait(for: [focused], timeout: 3) != .completed { field.tap() }
         if let old = field.value as? String, !old.isEmpty, old != field.placeholderValue {
             field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: old.count))
         }
@@ -196,16 +270,107 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(app.buttons["miss-13"].waitForExistence(timeout: 3))
     }
 
-    /// 首页白天黑夜切换（切两次恢复原样）
-    @MainActor func testThemeToggle() {
+    /// 头像进个人中心，退出登录回到登录页，还能再登录
+    @MainActor func testLogout() {
         let app = launch("home")
-        let toDark = app.buttons["切换到黑夜"], toLight = app.buttons["切换到白天"]
-        XCTAssertTrue(toDark.waitForExistence(timeout: 5) || toLight.exists)
-        let startDark = toLight.exists
-        (startDark ? toLight : toDark).tap()
-        XCTAssertTrue((startDark ? toDark : toLight).waitForExistence(timeout: 3))
-        (startDark ? toDark : toLight).tap()
-        XCTAssertTrue((startDark ? toLight : toDark).waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["我的"].waitForExistence(timeout: 5))
+        app.buttons["我的"].tap()
+        XCTAssertTrue(app.staticTexts["向日葵"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["账号 demo01"].exists)
+        app.buttons["退出登录"].tap()
+        XCTAssertTrue(app.buttons["退出"].waitForExistence(timeout: 3))
+        app.buttons["退出"].tap()
+        XCTAssertTrue(app.buttons["登录"].waitForExistence(timeout: 5))
+        type(app.textFields["请输入账号"], "demo01")
+        type(app.secureTextFields["请输入密码"], "demo1234567")
+        app.buttons["登录"].tap()
+        XCTAssertTrue(app.buttons["我的"].waitForExistence(timeout: 8))
+    }
+
+    @MainActor private func logIn(_ app: XCUIApplication) {
+        XCTAssertTrue(app.buttons["登录"].waitForExistence(timeout: 8))
+        type(app.textFields["请输入账号"], "demo01")
+        type(app.secureTextFields["请输入密码"], "demo1234567")
+        app.buttons["登录"].tap()
+        XCTAssertTrue(app.buttons["我的"].waitForExistence(timeout: 10))
+    }
+
+    @MainActor private func logOut(_ app: XCUIApplication) {
+        app.buttons["我的"].tap()
+        XCTAssertTrue(app.buttons["退出登录"].waitForExistence(timeout: 8))
+        app.buttons["退出登录"].tap()
+        XCTAssertTrue(app.buttons["退出"].waitForExistence(timeout: 5))
+        app.buttons["退出"].tap()
+    }
+
+    /// 消息跟着账号走：登录后看到账号上的消息，删掉以后重新登录也不会回来
+    @MainActor func testMessagesFollowAccount() {
+        let app = launch("login")
+        logIn(app)
+        app.buttons["消息中心"].tap()
+        let pair = app.staticTexts["0315 收藏开奖"], single = app.staticTexts["13 收藏开奖"]
+        XCTAssertTrue(pair.waitForExistence(timeout: 10))
+        XCTAssertTrue(single.exists)
+        pair.swipeLeft()
+        let remove = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "删除")).firstMatch
+        XCTAssertTrue(remove.waitForExistence(timeout: 5))
+        remove.tap()
+        XCTAssertTrue(pair.waitForNonExistence(timeout: 5))
+        app.buttons["全部已读"].tap()
+        app.buttons["返回"].tap()
+        logOut(app)
+        logIn(app)
+        app.buttons["消息中心"].tap()
+        XCTAssertTrue(single.waitForExistence(timeout: 10))
+        XCTAssertFalse(pair.exists)
+    }
+
+    /// 没发出去的排序（这个场景不和服务器对筛选，等于没网）退出登录后还留着，重新登录接着用
+    @MainActor func testUnsentSortSurvivesLogout() {
+        let app = launch("login")
+        logIn(app)
+        let cells = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cond-'"))
+        app.tabBars.buttons["条件"].tap()
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10))
+        let highest = cells.firstMatch.identifier
+        app.buttons["排序"].tap()
+        XCTAssertTrue(app.buttons[highest].waitForNonExistence(timeout: 10))
+        let lowest = cells.firstMatch.identifier
+        app.tabBars.buttons["首页"].tap()
+        logOut(app)
+        logIn(app)
+        app.tabBars.buttons["条件"].tap()
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 10))
+        XCTAssertEqual(cells.firstMatch.identifier, lowest)
+    }
+
+    /// 个人中心：改昵称、收藏进条件页的收藏
+    @MainActor func testNicknameAndFavorites() {
+        let app = launch("me")
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "昵称")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["向日葵"].firstMatch.waitForExistence(timeout: 5))
+        row.tap()
+        type(app.textFields["最多 8 个字"], "小无忧")
+        app.buttons["确定"].tap()
+        XCTAssertTrue(app.staticTexts["小无忧"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "收藏")).firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["fav-03 15"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    /// 改密码：当前密码不对时留在面板里说明，改好后回登录页
+    @MainActor func testChangePassword() {
+        let app = launch("pwd")
+        let current = app.secureTextFields["当前密码"]
+        XCTAssertTrue(current.waitForExistence(timeout: 5))
+        type(current, "wrongpass123")
+        type(app.secureTextFields["新密码（10～64 个字符）"], "newpass1234567")
+        type(app.secureTextFields["再输一次新密码"], "newpass1234567")
+        app.buttons["确定"].tap()
+        XCTAssertTrue(app.staticTexts["当前密码不正确"].waitForExistence(timeout: 5))
+        type(current, "demo1234567")
+        app.buttons["确定"].tap()
+        XCTAssertTrue(app.buttons["登录"].waitForExistence(timeout: 5))
     }
 
     /// 点首页最新一期和值，到分析页看这个和值（一串）
@@ -223,10 +388,15 @@ final class Interactions: XCTestCase {
         let app = launch("cond")
         let sort = app.buttons["排序"]
         XCTAssertTrue(sort.waitForExistence(timeout: 8))
+        let cells = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cond-'"))
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 8))
+        let highest = cells.firstMatch.identifier
         sort.tap()
-        XCTAssertTrue(toast(app, "遗漏倍数从低到高"))
+        // 看网格真的换了顺序；提示只停 1.8 秒，慢的模拟器上抓不到
+        XCTAssertTrue(app.buttons[highest].waitForNonExistence(timeout: 10), "从低到高")
         sort.tap()
-        XCTAssertTrue(toast(app, "遗漏倍数从高到低"))
+        XCTAssertTrue(app.buttons[highest].waitForExistence(timeout: 10), "从高到低")
+        XCTAssertEqual(cells.firstMatch.identifier, highest)
         app.buttons["筛选"].tap()
         XCTAssertTrue(app.staticTexts["筛选条件"].waitForExistence(timeout: 3))
         app.buttons["出现占比"].tap()
@@ -238,6 +408,7 @@ final class Interactions: XCTestCase {
         let cell = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'cond-'")).firstMatch
         XCTAssertTrue(cell.waitForExistence(timeout: 5))
         cell.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["看分析"].waitForExistence(timeout: 15))
         let star = app.buttons["收藏"].exists ? app.buttons["收藏"] : app.buttons["取消收藏"]
         XCTAssertTrue(star.waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["看分析"].exists && app.buttons["复制号码"].exists)
@@ -274,5 +445,30 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(ball.waitForExistence(timeout: 5))
         ball.tap()
         XCTAssertTrue(app.descendants(matching: .any)["tail-37"].waitForExistence(timeout: 3))
+    }
+
+    /// 出现记录点开：出现时间和网页版一样是「月-日 时:分」
+    @MainActor func testRecordShowsDrawTime() {
+        let app = launch("anarecs")
+        let record = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'record-' AND identifier != 'record-current'")).firstMatch
+        XCTAssertTrue(record.waitForExistence(timeout: 8))
+        for _ in 0..<4 where !record.isHittable { app.swipeUp() }
+        record.tap()
+        XCTAssertTrue(app.staticTexts["下一期和值"].waitForExistence(timeout: 3))
+        let time = app.staticTexts.matching(NSPredicate(format: "label MATCHES %@", "[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}")).firstMatch
+        XCTAssertTrue(time.waitForExistence(timeout: 5))
+    }
+
+    /// 开奖动画：走真实的取数流程连开两期，每期都先滚动再停住（四个滚动的球标着「开奖中」）
+    @MainActor func testDrawAnimationPlays() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-demo-draw"]
+        app.launch()
+        let rolling = app.descendants(matching: .any)["reel-3"].firstMatch
+        for _ in 0..<2 {
+            XCTAssertTrue(rolling.waitForExistence(timeout: 40))
+            XCTAssertTrue(rolling.waitForNonExistence(timeout: 20))
+        }
     }
 }

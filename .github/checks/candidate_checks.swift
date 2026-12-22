@@ -161,7 +161,7 @@ extension LiveFeed {
             precondition(index.previous(numbers) == gaps.last)
             let mean = gaps.isEmpty ? 0 : Double(gaps.reduce(0, +)) / Double(gaps.count)
             precondition(index.summary(numbers).mean == mean && stats.average == max(1, Int(mean.rounded())))
-            let within = gaps.filter { Double($0) <= mean }.count
+            let within = gaps.filter { Double($0) <= oddsValue(numbers) }.count
             let expected: Double? = gaps.isEmpty ? nil : 100 * Double(within) / Double(gaps.count)
             precondition(index.share(numbers, within: 1) == expected)
         }
@@ -196,12 +196,13 @@ extension LiveFeed {
         model.condQuery = ""
         model.condKind = 1
         model.append(Data([0, 9, 0, 9, 0, 2]))
-        precondition(model.allConditions().first?.nums == [0, 9])
-        model.condDir = 1
+        // 倍数 = 遗漏 ÷ 赔率：0 9 刚开过，倍数最低
         precondition(model.allConditions().last?.nums == [0, 9])
+        model.condDir = 1
+        precondition(model.allConditions().first?.nums == [0, 9])
         var filter = CondFilter()
-        filter.curLo = 1
-        filter.curHi = 1
+        filter.curLo = 0.0001
+        filter.curHi = 0.0002
         precondition(model.conditionCount(filter) == 1)
         model.filter = filter
         precondition(model.allConditions().map { $0.nums } == [[0, 9]])
@@ -218,6 +219,13 @@ extension LiveFeed {
         precondition(DrawTiming.deadline(previous: midnight, received: later, sameIssue: false, now: later) == later)
         precondition(DrawTiming.deadline(previous: .distantPast, received: midnight, sameIssue: true, now: later) == midnight)
         precondition(DrawTiming.deadline(previous: midnight, received: later, sameIssue: true, now: midnight) == later)
+        // 北京时间 19:29 / 19:30 / 19:39 / 19:40，最新一期是维护前的 18:58 或恢复后的 19:33
+        let resume = midnight.addingTimeInterval(11.5 * 3600)
+        precondition(!DrawTiming.resuming(lastDraw: 1138, now: resume.addingTimeInterval(-1)))
+        precondition(DrawTiming.resuming(lastDraw: 1138, now: resume))
+        precondition(DrawTiming.resuming(lastDraw: 1138, now: resume.addingTimeInterval(599)))
+        precondition(!DrawTiming.resuming(lastDraw: 1138, now: resume.addingTimeInterval(600)))
+        precondition(!DrawTiming.resuming(lastDraw: 1173, now: resume.addingTimeInterval(300)))
     }
     static func checkOdds() {
         precondition(oddsText([0]) == "1000" && oddsText([3]) == "100" && oddsText([13]) == "13.3")
@@ -245,13 +253,223 @@ extension LiveFeed {
         filter.oddLo = 1000
         precondition(CondFilter.migrated(filter) == filter)
     }
+    /// 开奖动画：和网页版 home.js 的 reelAt 逐项一致（下面的数由网页版代码算出），停住的数字一定是结果
+    static func checkReel() {
+        let start = Date(timeIntervalSince1970: 1_800_000_000), values = [8, 6, 8, 22]
+        // 等了多久、结果到了多久（-1 = 没到）、第几个球、位置、速度
+        let web: [(Double, Double, Int, Double, Double)] = [
+            (0.3, -1, 0, 4.350000, 9.000000),
+            (0.3, -1, 1, 5.793500, 6.900000),
+            (0.3, -1, 2, 8.384000, 4.800000),
+            (0.3, -1, 3, 16.137700, 3.060000),
+            (4, -1, 0, 59.250000, 15.000000),
+            (4, -1, 1, 60.200000, 15.000000),
+            (4, -1, 2, 62.150000, 15.000000),
+            (4, -1, 3, 76.180000, 17.000000),
+            (4, 0.3, 0, 65.149699, 6.818182),
+            (4, 0.3, 1, 63.717421, 9.886364),
+            (4, 0.3, 2, 67.135038, 11.280992),
+            (4, 0.3, 3, 82.061162, 14.034884),
+            (4, 1, 0, 68.000000, 0.000000),
+            (4, 1, 1, 66.000000, 0.000000),
+            (4, 1, 2, 77.185280, 2.603306),
+            (4, 1, 3, 97.677560, 7.116279),
+            (0, 0.2, 0, 4.502630, 0.000000),
+            (0, 0.2, 1, 6.446281, 0.000000),
+            (0, 0.2, 2, 8.729300, 0.000000),
+            (0, 0.2, 3, 16.224509, 0.000000),
+            (0.2, 1.5, 0, 8.000000, 0.000000),
+            (0.2, 1.5, 1, 16.000000, 0.000000),
+            (0.2, 1.5, 2, 18.000000, 0.000000),
+            (0.2, 1.5, 3, 21.730627, 0.000000),
+            (63.7, 0.8, 0, 968.000000, 0.000000),
+            (63.7, 0.8, 1, 965.859279, 1.363636),
+            (63.7, 0.8, 2, 966.618098, 5.082645),
+            (63.7, 0.8, 3, 1105.233612, 9.093023)
+        ]
+        for (wait, since, ball, position, speed) in web {
+            var reel = DrawReel(start: start, from: [3, 5, 8, 16])
+            if since >= 0 { reel.arrived = start.addingTimeInterval(wait) }
+            let f = reel.frame(ball, value: values[ball], at: start.addingTimeInterval(wait + max(0, since)))
+            precondition(abs(f.position - position) < 0.001 && abs(f.speed - speed) < 0.001, "reel \(wait) \(since) \(ball)")
+        }
+        for wait in [0, 0.05, 0.6, 3.3, 61] {
+            for ball in 0..<4 {
+                for value in 0..<DrawReel.count(ball) {
+                    let reel = DrawReel(start: start, from: [9, 0, 4, 13], arrived: start.addingTimeInterval(wait))
+                    var last = -1.0
+                    for step in 0...240 {
+                        let f = reel.frame(ball, value: value, at: start.addingTimeInterval(Double(step) / 240 * (wait + DrawReel.length)))
+                        precondition(f.position >= last - 0.0001)      // 只往前滚，不倒退
+                        last = f.position
+                    }
+                    let end = reel.frame(ball, value: value, at: start.addingTimeInterval(wait + DrawReel.length))
+                    precondition(end.settled > 0 && Int(end.position) % DrawReel.count(ball) == value && end.position == end.position.rounded())
+                }
+            }
+        }
+    }
+
+    static func checkTimes() async throws {
+        let feed = LiveFeed(origin: URL(string: "https://example.invalid")!) { request in
+            precondition(request.url?.path == "/api/public/draw-times" && request.url?.query == "issues=3521718,3000000,9")
+            return Data(#"{"items":[{"issue":3521718,"time":"2026-12-22 18:56:30","digits":[3,5,8],"sum":16},{"issue":3000000,"time":"2023-05-23 12:14:00"},{"issue":9,"time":""}],"last":3521718}"#.utf8)
+        }
+        let times = try await feed.times([3_521_718, 3_000_000, 9])
+        precondition(times == [3_521_718: "12-22 18:56", 3_000_000: "05-23 12:14"])
+    }
+
+    /// 安装包里带的历史：先只补后面几期；和服务器对不上时重新下载全部
+    static func checkBundled(_ root: URL) async throws {
+        let origin = URL(string: "https://example.invalid")!
+        let old = Data((0..<300).map { UInt8($0 * 7 % 28) })
+        let file = root.appending(path: "History.bin")
+        try ((old as NSData).compressed(using: .zlib) as Data).write(to: file)
+        func reply(_ all: Data, after: Int, digest: Data?) throws -> Data {
+            let last = all.count
+            let recent = (0..<100).map { offset -> Draw in
+                let sum = Int(all[last - offset - 1])
+                return Draw(issue: last - offset, minutes: offset, digits: [min(9, sum), min(9, max(0, sum - 9)), max(0, sum - 18)])
+            }
+            return try JSONEncoder().encode(Snapshot(audit: digest.map { Snapshot.Audit(start: 0, end: after, digest: $0) },
+                                                     after: after, last: last, sums: Data(all[after...]), recent: recent, seconds: 30))
+        }
+        UserDefaults.standard.removeObject(forKey: "simHistoryAuditOffsetV1")
+        let grown = old + Data([3, 4])
+        let folder = root.appending(path: "bundled")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let feed = LiveFeed(origin: origin, directory: folder, bundled: file) { request in
+            precondition(request.url?.query == "after=300&verify_recent=true&audit=0")
+            return try reply(grown, after: 300, digest: Data(SHA256.hash(data: old)))
+        }
+        let before = await feed.cached()
+        precondition(before == nil)                 // 没有最近开奖，先不显示
+        let again = await feed.cached()
+        precondition(again == nil)
+        let update = try await feed.refresh(verifyRecent: false)
+        precondition(update.index.sums == [UInt8](grown) && update.recent.first?.issue == 302)
+        let saved = await LiveFeed(origin: origin, directory: folder, bundled: file).cached()
+        precondition(saved?.index.sums == [UInt8](grown))      // 之后用手机里的缓存
+
+        // 包里的历史和服务器不一样：校验不过，改成下载全部
+        var fixed = grown
+        fixed[5] = 27
+        let other = root.appending(path: "bundled-other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let wrong = LiveFeed(origin: origin, directory: other, bundled: file) { request in
+            if request.url?.query == "after=0" { return try reply(fixed, after: 0, digest: nil) }
+            return try reply(fixed, after: 300, digest: Data(SHA256.hash(data: fixed.prefix(300))))
+        }
+        _ = await wrong.cached()
+        let replaced = try await wrong.refresh(verifyRecent: true)
+        precondition(replaced.index.sums == [UInt8](fixed))
+
+        // 包里的文件坏了：当作没有，照旧下载全部
+        let broken = root.appending(path: "Broken.bin")
+        try Data([1, 2, 3]).write(to: broken)
+        let empty = root.appending(path: "bundled-broken")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        let plain = LiveFeed(origin: origin, directory: empty, bundled: broken) { request in
+            precondition(request.url?.query == "after=0")
+            return try reply(grown, after: 0, digest: nil)
+        }
+        _ = await plain.cached()
+        let full = try await plain.refresh(verifyRecent: true)
+        precondition(full.index.sums == [UInt8](grown))
+    }
+
+    /// 发给服务器的消息请求和约定的格式一样；旧服务器没有这个功能时单独认出来
+    static func checkMessageRequests() async throws {
+        let origin = URL(string: "https://example.invalid")!
+        guard let defaults = UserDefaults(suiteName: "message-checks") else { fatalError("defaults") }
+        defaults.set("token", forKey: "webCSRF")
+        let account = WebAccount(origin: origin, defaults: defaults) { request in
+            let path = request.url?.path ?? ""
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? NSDictionary
+            switch path {
+            case "/api/app/messages": precondition(request.httpMethod == "GET" && body == nil)
+            case "/api/app/messages/read": precondition(body == NSDictionary(dictionary: ["ids": ["101:03 15"]]))
+            case "/api/app/messages/delete": precondition(body == NSDictionary(dictionary: ["through": 104]))
+            case "/api/app/messages/import":
+                let items: [[String: Any]] = [["issue": 101, "key": "03 15", "read": true], ["issue": 102, "key": "尾37", "read": false]]
+                precondition(body == NSDictionary(dictionary: ["items": items]))
+            default: fatalError(path)
+            }
+            if request.httpMethod != "GET" { precondition(request.value(forHTTPHeaderField: "X-CSRF-Token") == "token") }
+            return (Data(#"{"items":[{"id":"101:03 15","issue":101,"key":"03 15","time":null,"read":true}],"unread":0,"last":104}"#.utf8), 200)
+        }
+        guard let pair = MessageBox.hit(issue: 101, key: "03 15", unread: false), let tail = MessageBox.hit(issue: 102, key: "尾37") else { fatalError("hit") }
+        let all = try await account.messages()
+        precondition(all.last == 104 && all.items.first?.read == true && all.items.first?.time == nil)
+        _ = try await account.change(PendingInbox.Step(delete: false, ids: ["101:03 15"], through: 0))
+        _ = try await account.change(PendingInbox.Step(delete: true, ids: [], through: 104))
+        _ = try await account.importMessages([pair, tail])
+        for (status, expected) in [(404, "missing"), (401, "signedOut")] {
+            let other = WebAccount(origin: origin, defaults: defaults) { _ in (Data(#"{"detail":"Not Found"}"#.utf8), status) }
+            do {
+                _ = try await other.messages()
+                fatalError("accepted \(status)")
+            } catch let error as AccountError { precondition("\(error)" == expected) }
+        }
+    }
+
+    /// 消息跟着账号走：编号、合并、没网时排队的已读和删除
+    static func checkMessages() throws {
+        func remote(_ items: String, last: Int) throws -> RemoteMessages {
+            try JSONDecoder().decode(RemoteMessages.self, from: Data("{\"items\":[\(items)],\"unread\":0,\"last\":\(last)}".utf8))
+        }
+        guard let pair = MessageBox.hit(issue: 101, key: "03 15"), let tail = MessageBox.hit(issue: 102, key: "尾37"),
+              let single = MessageBox.hit(issue: 105, key: "13") else { fatalError("hit") }
+        precondition(pair.hitID == "101:03 15" && tail.hitID == "102:尾37" && single.hitID == "105:13")
+        precondition(pair.title == "0315 收藏开奖" && pair.detail == "3 - 15 · 第 101 期" && tail.detail == "尾3 接 尾7 · 第 102 期")
+        precondition(MessageBox.hit(issue: 1, key: "3 15") == nil && MessageBox.hit(issue: 1, key: "99") == nil)
+        let system = Message(title: "系统消息", detail: "消息中心已支持分类查看", date: Date(timeIntervalSince1970: 0))
+        precondition(system.hitID == nil && Message(code: "0315", title: "", detail: "03 - 15").hitID == nil)
+
+        let items = """
+            {"id":"103:03 15","issue":103,"key":"03 15","time":"2026-12-22 18:46:00","read":true},
+            {"id":"101:03 15","issue":101,"key":"03 15","time":"2026-12-22 18:39:00","read":false}
+            """
+        let local = [single, tail, pair, system]
+        let server = try remote(items, last: 103)
+        let merged = MessageBox.merge(local, server, pending: PendingInbox(), limit: 500)
+        // 105 服务器还没算到，留着；102 在别处删了，没了；101 编号不变；系统消息留着
+        precondition(merged.map(\.hitID) == ["105:13", "103:03 15", "101:03 15", nil])
+        precondition(merged.map(\.unread) == [true, false, true, true] && merged[2].id == pair.id)
+        precondition(merged[2].date.timeIntervalSince1970 == 1_797_935_940)
+        precondition(MessageBox.merge(merged, server, pending: PendingInbox(), limit: 500) == merged)
+
+        var pending = PendingInbox()
+        pending.markRead("101:03 15")
+        pending.markDeleted("103:03 15")
+        let waiting = MessageBox.merge(merged, server, pending: pending, limit: 500)
+        precondition(waiting.map(\.hitID) == ["105:13", "101:03 15", nil] && !waiting[1].unread)
+
+        // 先发删除再发已读；发的途中新加的留到下一步
+        guard let first = pending.next else { fatalError("step") }
+        precondition(first == PendingInbox.Step(delete: true, ids: ["103:03 15"], through: 0))
+        pending.markDeleted("102:尾37")
+        pending.finish(first)
+        precondition(pending.next?.ids == ["102:尾37"])
+        pending.deleteAll(through: 104)
+        guard let clear = pending.next else { fatalError("step") }
+        precondition(clear.through == 104 && clear.ids.isEmpty && pending.read.isEmpty && pending.delete.isEmpty)
+        pending.deleteAll(through: 106)
+        pending.finish(clear)
+        precondition(pending.next?.through == 106)
+        guard let last = pending.next else { fatalError("step") }
+        pending.finish(last)
+        precondition(pending.next == nil && pending == PendingInbox())
+        for issue in 1...900 { pending.markRead("\(issue):13") }
+        var sent = 0
+        while let step = pending.next { precondition(step.ids.count <= PendingInbox.batch); sent += step.ids.count; pending.finish(step) }
+        precondition(sent == 900)
+        pending.deleteAll(through: 7)
+        let stored = try JSONDecoder().decode(PendingInbox.self, from: JSONEncoder().encode(pending))
+        precondition(stored == pending)
+    }
+
     static func checkFavoriteScope() {
-        for invalid in [[], [-1], [28], [0, 15, 6], [0, 9, 0, 9]] as [[Int]] {
-            precondition(!ConditionCatalog.includes(invalid))
-        }
-        for valid in [[0], [27], [0, 9], [10, 15, 6]] as [[Int]] {
-            precondition(ConditionCatalog.includes(valid))
-        }
         let model = Model()
         let previousKey = model.condListKey
         model.starred = ["00 15 06"]
@@ -262,6 +480,37 @@ extension LiveFeed {
         model.condQuery = "0001"
         precondition(model.allConditions().contains { $0.id == "0001" })
         precondition(model.conditionCount(CondFilter()) == model.allConditions().count)
+        // 开着筛选时，搜索照样能找到
+        model.append(Data([0, 9]))
+        var filter = CondFilter()
+        filter.curLo = 1000
+        model.filter = filter
+        precondition(model.allConditions().isEmpty)
+        model.condSearching = true
+        precondition(model.allConditions().contains { $0.id == "0001" })
+    }
+
+    /// 倍数和筛选和网页版一致：下面的数由网页版 core.js 在同一段 60000 期数据上算出
+    static func checkWebNumbers() {
+        var state: UInt64 = 28
+        func digit() -> Int { state = state &* 6364136223846793005 &+ 1442695040888963407; return Int((state >> 33) % 10) }
+        let model = Model()
+        model.append(Data((0..<60_000).map { _ in UInt8(digit() + digit() + digit()) }))
+        func filter(_ set: (inout CondFilter) -> Void) -> CondFilter { var f = CondFilter(); set(&f); return f }
+        let filters = [filter { $0.curLo = 1.5; $0.curHi = 3 }, filter { $0.lastLo = 2 }, filter { $0.lastHi = 0.5 },
+                       filter { $0.shareK = 1; $0.shareP = 65 },
+                       filter { $0.curLo = 0.5; $0.lastHi = 2; $0.oddHi = 5000; $0.shareK = 2; $0.shareP = 80 }]
+        let top: [Int: [(String, Int, Double)]] = [
+            1: [("6473", 5901, 6.108063), ("6410", 2191, 5.443478), ("6704", 5616, 5.307125), ("0289", 33906, 5.085951)],
+            2: [("2430", 49139, 8.422288), ("3553", 31043, 7.857794), ("4941", 39887, 6.636220), ("1702", 38834, 6.631942)]]
+        let counts = [1: [121, 82, 273, 304, 280], 2: [919, 616, 1987, 2857, 594]]
+        for kind in 1...2 {
+            model.condKind = kind
+            for (found, web) in zip(model.allConditions(), top[kind]!) {
+                precondition(found.id == web.0 && found.current == web.1 && abs(found.multiple - web.2) < 0.000001, web.0)
+            }
+            precondition(filters.map { model.conditionCount($0) } == counts[kind]!)
+        }
     }
 
     static func checkHistory() throws {
@@ -430,6 +679,12 @@ extension LiveFeed {
         checkConditions()
         checkOdds()
         checkFavoriteScope()
+        checkWebNumbers()
+        checkReel()
+        try await checkTimes()
+        try checkMessages()
+        try await checkMessageRequests()
+        try await checkBundled(root)
         try Data([0]).write(to: folders[0].appendingPathComponent("stars"))
         precondition(profile.read("stars", fallback: [String]()) == ["07"])
         precondition(LocalProfile(name: "second", root: root).read("stars", fallback: [String]()).isEmpty)

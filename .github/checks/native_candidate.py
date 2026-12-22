@@ -17,9 +17,9 @@ def fixture(root):
     cache = model[model.index('    private var history ='):model.index('    private var clock:')]
     stats = model[model.index('    func summary('):model.index('    func analyse(')]
     feed = read('Data/LiveFeed.swift')
-    return '\n'.join(['import Foundation', types, read('Data/HistoryIndex.swift'),
-                      read('Data/LocalPassword.swift'), read('Data/LocalProfile.swift'),
-                      read('Data/PresentedHits.swift'), feed, logic,
+    return '\n'.join(['import Foundation', types, read('Data/HistoryIndex.swift'), read('Data/DrawReel.swift'),
+                      read('Data/LocalPassword.swift'), read('Data/MessageBox.swift'), read('Data/LocalProfile.swift'),
+                      read('Data/PresentedHits.swift'), read('Data/WebAccount.swift'), feed, logic,
                       'final class Model {', cache, stats,
                       'var condCache = [String: [Condition]](), draws = [Draw]()',
                       'var starred = [String]() { didSet { favoriteRevision += 1 } }',

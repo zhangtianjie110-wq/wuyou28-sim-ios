@@ -32,12 +32,12 @@ private struct ComboPeek: View {
                 }
             }
             VStack(spacing: 0) {
-                Text("当前遗漏").font(.system(size: 12)).foregroundStyle(Theme.muted)
-                Text("\(s.current)").font(.system(size: 48, weight: .bold)).monospacedDigit().foregroundStyle(Theme.blue)
+                Text("当前遗漏").scaledFont(12).foregroundStyle(Theme.muted)
+                Text("\(s.current)").scaledFont(48, .bold).monospacedDigit().foregroundStyle(Theme.blue)
             }
             HStack(spacing: 24) {
                 item("平均", "\(s.average)")
-                item("倍数", String(format: "%.1f倍", Double(s.current) / Double(s.average)))
+                item("倍数", String(format: "%.1f倍", Double(s.current) / oddsValue(nums)))
                 item("赔率", s.odds)
             }
         }
@@ -49,8 +49,8 @@ private struct ComboPeek: View {
 
     private func item(_ title: String, _ value: String) -> some View {
         VStack(spacing: 2) {
-            Text(title).font(.system(size: 11)).foregroundStyle(Theme.muted)
-            Text(value).font(.system(size: 16, weight: .bold)).monospacedDigit()
+            Text(title).scaledFont(11).foregroundStyle(Theme.muted)
+            Text(value).scaledFont(16, .bold).monospacedDigit()
         }
     }
 }

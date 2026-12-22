@@ -20,9 +20,9 @@ private enum WheelKind {
     }
     var hint: String {
         switch self {
-        case .multiple: "倍数，最多两位小数"
+        case .multiple: "0～1000 的倍数，最多两位小数"
         case .odd: "100～20000 的整数"
-        case .factor: "大于 0 的倍数，最多两位小数"
+        case .factor: "大于 0、不超过 10 的倍数"
         case .percent: "30～100"
         }
     }
@@ -32,9 +32,9 @@ private enum WheelKind {
         if t.isEmpty || t == "不限" { return .some(nil) }
         guard t.wholeMatch(of: #/\d+(\.\d{1,2})?/#) != nil, let v = Double(t) else { return nil }
         switch self {
-        case .multiple: return v
+        case .multiple: return v <= 1000 ? v : nil
         case .odd: return v >= CondFilter.oddFloor && v <= 20000 && v == v.rounded() ? v : nil
-        case .factor: return v > 0 ? v : nil
+        case .factor: return v > 0 && v <= 10 ? v : nil
         case .percent: return v >= 30 && v <= 100 ? v : nil
         }
     }
@@ -59,16 +59,16 @@ struct FilterPanel: View {
     init(draft: CondFilter) { _draft = State(initialValue: draft) }
 
     var body: some View {
-        BottomPanel(title: "筛选条件") {
+        BottomPanel(title: "筛选条件", dragAll: false) {
             HStack(spacing: 6) {
                 ForEach(0..<4, id: \.self) { i in
                     let on = draft.tab == i
                     Button { draft.tab = i } label: {
-                        Text(["当前倍数", "上次倍数", "实际赔率", "出现占比"][i]).font(.system(size: 12.5, weight: .bold))
+                        Text(["当前倍数", "上次倍数", "实际赔率", "出现占比"][i]).scaledFont(12.5, .bold)
                             .foregroundStyle(on ? Color.white : Theme.ink)
                             .frame(maxWidth: .infinity).frame(height: 36)
                             .background { if on { Capsule().fill(Theme.blueFill) } else { Capsule().fill(Theme.white) } }
-                    }.buttonStyle(PressStyle())
+                    }.buttonStyle(PressStyle()).accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
             HStack(spacing: 8) {
@@ -82,11 +82,11 @@ struct FilterPanel: View {
                     fresh.tab = draft.tab
                     draft = fresh
                 } label: {
-                    Text("重置").font(.system(size: 15, weight: .bold)).frame(width: 110, height: 48).background(Theme.white, in: Capsule())
+                    Text("重置").scaledFont(15, .bold).frame(width: 110, height: 48).background(Theme.white, in: Capsule())
                 }.buttonStyle(PressStyle())
                 BigButton(title: "查看 \(matches) 个条件", height: 48) {
                     keepOrder(0)
-                    model.filter = draft.isOn ? draft : nil
+                    model.applyFilter(draft.isOn ? draft : nil)
                     model.close()
                 }
             }
@@ -192,12 +192,12 @@ private struct NumberWheel: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            Text(title).font(.system(size: 12)).foregroundStyle(Theme.muted)
+            Text(title).scaledFont(12).foregroundStyle(Theme.muted)
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     ForEach(values.indices, id: \.self) { i in
                         let on = i == position
-                        Text(kind.text(values[i])).font(.system(size: on ? 18 : 15, weight: on ? .bold : .medium))
+                        Text(kind.text(values[i])).scaledFont(on ? 18 : 15, on ? .bold : .medium)
                             .foregroundStyle(on ? Theme.blue : Theme.muted)
                             .frame(maxWidth: .infinity).frame(height: 34)
                             .background { if on { Capsule().fill(Theme.white).shadow(color: .black.opacity(0.1), radius: 4, y: 2) } }
@@ -217,7 +217,8 @@ private struct NumberWheel: View {
         }
         .frame(maxWidth: .infinity)
         .onAppear { position = values.firstIndex(of: value) }
-        .onChange(of: position) { _, i in
+        .onChange(of: position) { old, i in
+            if old != nil && !editing { Haptics.selection() }       // 每过一个数轻轻一下，和系统滚轮一样
             if let i, i < values.count, values[i] != value, !editing { pick(values[i]) }
         }
         .onChange(of: value) { _, v in
@@ -228,12 +229,12 @@ private struct NumberWheel: View {
     private var field: some View {
         HStack(spacing: 4) {
             TextField("不限", text: $text)
-                .font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.blue).multilineTextAlignment(.center)
+                .scaledFont(18, .bold).foregroundStyle(Theme.blue).multilineTextAlignment(.center)
                 .keyboardType(kind == .odd ? .numberPad : .decimalPad)
                 .focused($typing)
                 .accessibilityLabel(title + "，" + kind.hint)
             Button { typing = false } label: {
-                Image(systemName: "checkmark").font(.system(size: 13, weight: .heavy)).foregroundStyle(Theme.blue)
+                Image(systemName: "checkmark").scaledFont(13, .heavy).foregroundStyle(Theme.blue)
                     .frame(width: 30, height: 30)
             }.buttonStyle(.plain)
         }
