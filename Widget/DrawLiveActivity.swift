@@ -146,6 +146,8 @@ private struct LockScreenView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(18)
+        // 底色画在卡片里，和文字用同一个深浅色；交给系统画的话，两边可能一个深一个浅，字看不清
+        .background(glass.opacity(0.75))
     }
 }
 
@@ -160,7 +162,7 @@ struct DrawLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DrawActivityAttributes.self) { context in
             LockScreenView(state: displayState(context))
-                .activityBackgroundTint(glass.opacity(0.62))
+                .activityBackgroundTint(.clear)
                 .activitySystemActionForegroundColor(ink)
         } dynamicIsland: { context in
             let state = displayState(context)
