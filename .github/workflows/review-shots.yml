@@ -1,0 +1,124 @@
+name: Review screenshots
+on:
+  push:
+    branches: [claude/project-thread-6vw4gf]
+permissions:
+  contents: read
+concurrency: {group: review, cancel-in-progress: false}
+jobs:
+  check:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with: {persist-credentials: false}
+      - name: Select Xcode 26
+        run: |
+          d=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)/Contents/Developer
+          echo "DEVELOPER_DIR=$d" >> "$GITHUB_ENV"; echo "$d"
+      - name: Native checks
+        run: python3 .github/checks/native_candidate.py . 2>&1 | tee /tmp/n.log | tail -40; grep -E "error|Fatal" /tmp/n.log | head -8 | sed 's/^/::error::/'; grep -q 'checks passed' /tmp/n.log
+      - name: Release device build
+        if: always()
+        run: |
+          set -uo pipefail
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+          xcodebuild -quiet -project Wuyou28Sim.xcodeproj -scheme Wuyou28Sim -configuration Release -destination 'generic/platform=iOS' -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee /tmp/b.log; c=$?
+          exit $c
+  shots:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with: {persist-credentials: false}
+      - uses: actions/checkout@v6
+        with: {persist-credentials: false, ref: main, path: old}
+      - name: Select Xcode 26
+        run: |
+          d=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)/Contents/Developer
+          echo "DEVELOPER_DIR=$d" >> "$GITHUB_ENV"; echo "$d"
+      - name: Build
+        run: |
+          set -euo pipefail
+          command -v xcodegen || brew install xcodegen
+          mv old "$RUNNER_TEMP/old"
+          for d in "$PWD" "$RUNNER_TEMP/old"; do
+            (cd "$d"; xcodegen generate; xcodebuild -quiet -project Wuyou28Sim.xcodeproj -scheme Wuyou28Sim -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$d/dd" CODE_SIGNING_ALLOWED=NO build)
+          done
+      - name: Screenshots
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          p = [i for r, items in d.items() if ".iOS-26-" in r for i in items if i["name"].startswith("iPhone") and "Pro" in i["name"] and "Max" not in i["name"]]
+          print(p[0]["udid"])')
+          xcrun simctl boot "$device"; xcrun simctl bootstatus "$device" -b
+          xcrun simctl ui "$device" appearance light
+          mkdir -p out
+          shot() { xcrun simctl launch --terminate-running-process "$device" com.wuyou28.sim -shot "$1" > /dev/null; sleep 5; xcrun simctl io "$device" screenshot "out/$2$1.png"; }
+          xcrun simctl install "$device" "$RUNNER_TEMP/old/dd/Build/Products/Debug-iphonesimulator/Wuyou28Sim.app"
+          for s in home cond ana anachart offline condfav; do shot $s old-; done
+          for s in record; do shot $s old-; done
+          xcrun simctl install "$device" "$PWD/dd/Build/Products/Debug-iphonesimulator/Wuyou28Sim.app"
+          for s in home cond cond3 condtail condfav ana anachart anarecs anatail record filter keypad msg login offline late maint me nick pwd; do shot $s new-; done
+          xcrun simctl ui "$device" appearance dark
+          for s in home cond anachart me pwd; do shot $s dark-; done
+          xcrun simctl ui "$device" appearance light
+          xcrun simctl ui "$device" content_size accessibility-extra-large
+          for s in home cond ana record filter msg login me; do shot $s big-; done
+          xcrun simctl ui "$device" content_size large
+          for f in out/*.png; do sips -Z 1300 "$f" > /dev/null; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: r-shots, path: out, retention-days: 2}
+  tests:
+    runs-on: macos-15-intel
+    timeout-minutes: 60
+    name: "tests-${{ matrix.part }}"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {part: a, only: "-only-testing:Wuyou28UITests/Interactions/testLoginPageHasNoRegistration -only-testing:Wuyou28UITests/Interactions/testMessageCategoryResetsSwipe -only-testing:Wuyou28UITests/Interactions/testOfflineKeepsData -only-testing:Wuyou28UITests/Interactions/testDismissFilterByTitle -only-testing:Wuyou28UITests/Interactions/testHomeStatusScreens -only-testing:Wuyou28UITests/Interactions/testMessageDeleteAndRead -only-testing:Wuyou28UITests/Interactions/testSinglePageConditions -only-testing:Wuyou28UITests/Interactions/testCounterPanels -only-testing:Wuyou28UITests/Interactions/testWebAccountLogin -only-testing:Wuyou28UITests/Interactions/testLogout -only-testing:Wuyou28UITests/Interactions/testChangePassword -only-testing:Wuyou28UITests/Interactions/testConditionSortFilterAndMenu -only-testing:Wuyou28UITests/Interactions/testTailBallReturnsToTailGrid -only-testing:Wuyou28UITests/Interactions/testDrawAnimationPlays"}
+          - {part: b, only: "-only-testing:Wuyou28UITests/Interactions/testReadAllClosesSwipeWithoutDeleting -only-testing:Wuyou28UITests/Interactions/testClearMessages -only-testing:Wuyou28UITests/Interactions/testAnyFavoriteIsListed -only-testing:Wuyou28UITests/Interactions/testLoginByReturnKey -only-testing:Wuyou28UITests/Interactions/testHomeMissOpensAnalysis -only-testing:Wuyou28UITests/Interactions/testFavoriteToggleAndRecordPanel -only-testing:Wuyou28UITests/Interactions/testTailConditionOpensAnalysis -only-testing:Wuyou28UITests/Interactions/testDismissKeypadByGrip -only-testing:Wuyou28UITests/Interactions/testTabsAndMessageCenter -only-testing:Wuyou28UITests/Interactions/testNicknameAndFavorites -only-testing:Wuyou28UITests/Interactions/testHomeSumOpensAnalysis -only-testing:Wuyou28UITests/Interactions/testAnalysisKeypadChangesNumbers -only-testing:Wuyou28UITests/Interactions/testRecordShowsDrawTime"}
+    steps:
+      - uses: actions/checkout@v6
+        with: {persist-credentials: false}
+      - name: Select Xcode 26
+        run: |
+          d=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)/Contents/Developer
+          echo "DEVELOPER_DIR=$d" >> "$GITHUB_ENV"; echo "$d"
+      - name: Tests
+        run: |
+          set -o pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          d = json.load(sys.stdin)["devices"]
+          p = [i for r, items in d.items() if ".iOS-26-" in r for i in items if i["name"].startswith("iPhone") and "Pro" in i["name"] and "Max" not in i["name"]]
+          print(p[0]["udid"])')
+          command -v xcodegen || brew install xcodegen
+          xcodegen generate
+          mkdir -p out
+          xcodebuild -project Wuyou28Sim.xcodeproj -scheme Wuyou28Interactions -configuration Debug -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/ui" -parallel-testing-enabled NO -resultBundlePath "$RUNNER_TEMP/r.xcresult" ${{ matrix.only }} test > out/tests.log || code=$?
+          grep -E 'Test Case.*(passed|failed)|error:' out/tests.log > out/cases-${{ matrix.part }}.txt || true
+          grep -E 'failed|error:' out/cases-${{ matrix.part }}.txt | head -10 | sed 's/^/::notice::/' || true
+          xcrun xcresulttool export attachments --path "$RUNNER_TEMP/r.xcresult" --output-path out/att-${{ matrix.part }} || true
+          rm -f out/tests.log; find out -name '*.mp4' -delete; for f in $(find out -name '*.png'); do sips -Z 1000 "$f" > /dev/null; done
+          exit ${code:-0}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: {name: "r-tests-${{ matrix.part }}", path: out, retention-days: 2}
+  collect:
+    needs: [shots, tests]
+    if: always()
+    runs-on: ubuntu-latest
+    permissions: {contents: write, actions: read}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v5
+        with: {pattern: r-*, path: review, merge-multiple: true}
+      - run: |
+          git config user.name review; git config user.email review@example.invalid
+          git add review; git commit -m "review files [skip ci]"; git push origin HEAD:claude/project-thread-6vw4gf
