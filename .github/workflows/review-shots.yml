@@ -4,7 +4,6 @@ on:
     branches: [claude/project-thread-6vw4gf]
 permissions:
   contents: read
-concurrency: {group: review, cancel-in-progress: false}
 jobs:
   check:
     runs-on: macos-15-intel
