@@ -77,7 +77,7 @@ struct RootView: View {
     /// 系统自带的液态玻璃底栏：按住可左右拖动切换
     private var tabs: some View {
         TabView(selection: Binding(get: { model.tab }, set: {
-            if $0 != model.tab { Haptics.selection() }
+            if $0 != model.tab { Haptics.selection() } else { model.topTaps += 1 }
             if model.tab != $0 { model.tab = $0 }
             if model.sheet != nil { model.sheet = nil }
         })) {

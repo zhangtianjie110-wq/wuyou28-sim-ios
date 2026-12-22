@@ -178,6 +178,20 @@ final class Interactions: XCTestCase {
         XCTAssertFalse(app.staticTexts["全部条件"].exists)
     }
 
+    /// 条件页滑下去以后，再点一次底栏「条件」回到顶部
+    @MainActor func testRetapScrollsConditionsToTop() {
+        let app = launch("cond")
+        let cell = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'cond-'")).firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 8))
+        let top = app.descendants(matching: .any)[cell.identifier].firstMatch
+        for _ in 0..<3 { app.swipeUp(velocity: .fast) }
+        XCTAssertFalse(top.exists && top.isHittable)
+        app.tabBars.buttons["条件"].tap()
+        XCTAssertTrue(top.waitForExistence(timeout: 4))
+        let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: top)
+        XCTAssertEqual(XCTWaiter().wait(for: [shown], timeout: 4), .completed)
+    }
+
     @MainActor func testTailConditionOpensAnalysis() {
         let app = launch("condtail")
         let cell = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'tail-'")).firstMatch

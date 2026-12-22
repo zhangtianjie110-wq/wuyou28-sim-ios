@@ -152,6 +152,7 @@ final class Model {
     static let interval = 210    // 一期 3 分半（和网页版一样）；进度条按它算，更新数据时不会往回跳
 
     var tab: Tab = .home
+    var topTaps = 0              // 在当前页又点了一次底栏：条件网格回到顶部（首页和分析页系统自己会回）
     var screen: Screen = .tabs
     var sheet: Sheet?
     var toast: String?

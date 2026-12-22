@@ -287,12 +287,19 @@ private struct GridCard<Content: View>: View {
 
 /// 卡片高度跟着内容走：条件少时卡片就矮，下面不留空框；条件多时最高到底栏上面，里面上下滑
 private struct FitScroll<Content: View>: View {
+    @Environment(Model.self) private var model
     @ViewBuilder var content: () -> Content
     @State private var height: CGFloat = 0
     var body: some View {
-        ScrollView {
-            content()
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+        ScrollViewReader { proxy in
+            ScrollView {
+                content()
+                    .id("top")
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+            }
+            .onChange(of: model.topTaps) {
+                if model.tab == .cond { withAnimation { proxy.scrollTo("top", anchor: .top) } }
+            }
         }
         .frame(maxHeight: height > 0 ? height : .infinity)
         .scrollBounceBehavior(.basedOnSize)
