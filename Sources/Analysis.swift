@@ -168,7 +168,7 @@ struct RecordBall: View {
     }
 }
 
-/// 点开一条出现记录：序号、出现时间、内容、间隔、概率和下一期和值
+/// 点开一条出现记录：序号、出现时间、内容、间隔、间隔 ÷ 赔率和下一期和值
 struct RecordPanel: View {
     @Environment(Model.self) private var model
     let occurrence: Occurrence
@@ -182,7 +182,7 @@ struct RecordPanel: View {
                 row("出现时间", Text(o.seq == nil ? "还没开出" : model.drawTime(o.issue) ?? "…"))
                 row("内容", Text(content))
                 row("间隔", Text("\(o.gap) 期"))
-                row("概率", Text("\(o.percent)%").foregroundStyle(Tier.color(o.percent)))
+                row("间隔 ÷ 赔率", Text("\(o.percent)%").foregroundStyle(Tier.color(o.percent)))
                 // 下一期只看和值，放在列表最后一行
                 HStack {
                     Text("下一期和值").font(.system(size: 13.5)).foregroundStyle(Theme.muted)
