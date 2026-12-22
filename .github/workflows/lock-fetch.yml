@@ -1,0 +1,21 @@
+name: Fetch shots (temp)
+on:
+  push:
+    branches: [claude/project-thread-pi6ljx]
+    paths: [".github/workflows/lock-fetch.yml"]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with: {name: lock-shots, run-id: 51057901811, github-token: "${{ github.token }}", path: /tmp/shots}
+      - run: |
+          mkdir -p shots1; cp /tmp/shots/*.png shots1/
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add shots1; git commit -m "临时：第一轮截图"
+          for i in 1 2 3; do git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && break; sleep 3; done

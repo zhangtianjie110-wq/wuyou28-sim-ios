@@ -2,6 +2,7 @@ name: Lock shots (temp)
 on:
   push:
     branches: [claude/project-thread-pi6ljx]
+    paths: ["UITests/**"]
 permissions:
   contents: write
 jobs:
