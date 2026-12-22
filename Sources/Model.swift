@@ -975,15 +975,33 @@ final class Model {
         await syncFavorites()
     }
 
-    /// 服务器说登录失效了：回登录页，本机缓存的收藏和消息留着，下次登录接着用
-    private func signOut(_ reason: String) {
+    /// 正在用的账号名，显示在首页的账号菜单里
+    var accountName: String {
+        #if DEBUG
+        if Model.shotScene != nil { return "demo01" }
+        #endif
+        return webUser ?? ""
+    }
+
+    func logout() { signOut("已退出登录", notify: true) }
+
+    /// 退出登录，或者服务器说登录失效了：回登录页。本机缓存的收藏和消息留着，下次登录同一个账号接着用
+    private func signOut(_ reason: String, notify: Bool = false) {
         guard loggedIn else { return }
         if pendingWrite != nil || inboxNeedsRetry { flushMessages() }
+        if let user = webUser { store.set(false, forKey: filterKey(user)) }
         store.removeObject(forKey: "webUser")
         store.set(0, forKey: "sessionUntil")
-        Task { await account.signOut() }
+        Task { await account.signOut(notify: notify) }
         withAnimation { loggedIn = false; screen = .tabs; sheet = nil }
         profile = nil
+        // 换别的账号登录时，不带上这个账号的东西
+        starred = []
+        favoriteStarts = [:]
+        messages = []
+        filter = nil
+        condDir = -1
+        BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshTaskID)
         show(reason)
     }
 

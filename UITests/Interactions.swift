@@ -266,6 +266,23 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(app.buttons["miss-13"].waitForExistence(timeout: 3))
     }
 
+    /// 首页账号菜单里退出登录，回到登录页，还能再登录
+    @MainActor func testLogout() {
+        let app = launch("home")
+        let account = app.buttons["账号"]
+        XCTAssertTrue(account.waitForExistence(timeout: 5))
+        account.tap()
+        XCTAssertTrue(app.buttons["退出登录"].waitForExistence(timeout: 3))
+        app.buttons["退出登录"].tap()
+        XCTAssertTrue(app.staticTexts["退出登录？"].waitForExistence(timeout: 3))
+        app.buttons["退出登录"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["登录"].waitForExistence(timeout: 5))
+        type(app.textFields["请输入账号"], "demo01")
+        type(app.secureTextFields["请输入密码"], "demo1234567")
+        app.buttons["登录"].tap()
+        XCTAssertTrue(app.buttons["账号"].waitForExistence(timeout: 8))
+    }
+
     /// 首页白天黑夜切换（切两次恢复原样）
     @MainActor func testThemeToggle() {
         let app = launch("home")

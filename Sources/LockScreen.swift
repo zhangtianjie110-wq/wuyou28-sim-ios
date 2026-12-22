@@ -8,7 +8,13 @@ extension Model {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-shot") && !args.contains("lock") { return }
         #endif
-        guard loggedIn, !loading, !offline, let last = draws.first,
+        if !loggedIn {      // 退出登录后，锁屏上不再留着
+            for activity in Activity<DrawActivityAttributes>.activities {
+                Task { await activity.end(nil, dismissalPolicy: .immediate) }
+            }
+            return
+        }
+        guard !loading, !offline, let last = draws.first,
               ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let next = deadline == .distantPast ? Date().addingTimeInterval(Double(max(1, seconds))) : deadline
         let state = DrawActivityAttributes.ContentState(

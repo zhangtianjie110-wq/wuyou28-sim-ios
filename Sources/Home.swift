@@ -3,6 +3,7 @@ import SwiftUI
 struct HomeView: View {
     @Environment(Model.self) private var model
     @Environment(\.colorScheme) private var scheme
+    @State private var leaving = false
     var body: some View {
         VStack(spacing: 12) {
             header
@@ -13,6 +14,9 @@ struct HomeView: View {
             }
         }
         .task { await model.askNotification() }
+        .confirmationDialog("退出登录？", isPresented: $leaving, titleVisibility: .visible) {
+            Button("退出登录", role: .destructive) { model.logout() }
+        } message: { Text("收藏和筛选存在账号上，重新登录后都还在") }
     }
 
     private var content: some View {
@@ -118,8 +122,7 @@ struct HomeView: View {
             .buttonStyle(PressStyle())
             .accessibilityLabel(scheme == .dark ? "切换到白天" : "切换到黑夜")
             Spacer()
-            Text("无忧28").font(.system(size: 20, weight: .bold))
-            Spacer()
+            accountMenu
             Button { model.go(.messages) } label: {
                 Icon("ic-bell", 20)
                     .frame(width: 42, height: 42)
@@ -137,6 +140,28 @@ struct HomeView: View {
             .accessibilityLabel("消息中心")
         }
         .frame(height: 60).padding(.horizontal, 16)
+        .overlay { Text("无忧28").font(.system(size: 20, weight: .bold)).allowsHitTesting(false) }
+    }
+
+    /// 账号：看是哪个账号、外观跟随系统、退出登录
+    private var accountMenu: some View {
+        Menu {
+            Section("账号 " + model.accountName) {
+                Picker("外观", selection: Bindable(model).theme) {
+                    Label("跟随系统", systemImage: "circle.lefthalf.filled").tag("auto")
+                    Label("白天", systemImage: "sun.max").tag("light")
+                    Label("黑夜", systemImage: "moon").tag("dark")
+                }.pickerStyle(.menu)
+            }
+            Button(role: .destructive) { leaving = true } label: {
+                Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
+            }
+        } label: {
+            Icon("ic-user", 20).foregroundStyle(Theme.ink)
+                .frame(width: 42, height: 42)
+                .card(21)
+        }
+        .accessibilityLabel("账号")
     }
 
     private var drawFace: some View {
