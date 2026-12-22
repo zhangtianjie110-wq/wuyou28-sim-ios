@@ -14,7 +14,7 @@ struct InputRow: View {
             Group {
                 if secret && !reveal { SecureField(placeholder, text: $text) } else { TextField(placeholder, text: $text) }
             }
-            .font(.system(size: 15)).textInputAutocapitalization(.never).autocorrectionDisabled()
+            .scaledFont(15).textInputAutocapitalization(.never).autocorrectionDisabled()
             .textContentType(content).submitLabel(submit)
             if secret {
                 Button { reveal.toggle() } label: { Icon(reveal ? "ic-eye-off" : "ic-eye", 19).foregroundStyle(Theme.muted).contentShape(Rectangle().inset(by: -12)) }
@@ -43,7 +43,7 @@ struct LoginView: View {
                 Image("Logo").resizable().frame(width: 92, height: 92)
                     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .shadow(color: .black.opacity(0.18), radius: 10, y: 8)
-                Text("无忧28").font(.system(size: 28, weight: .bold))
+                Text("无忧28").scaledFont(28, .bold)
                     .padding(.bottom, 6)
                 InputRow(icon: "ic-user", placeholder: "请输入账号", text: $name, content: .username, submit: .next)
                     .focused($field, equals: .name).onSubmit { field = .password }
@@ -53,7 +53,7 @@ struct LoginView: View {
                     Button { remember.toggle() } label: {
                         HStack(spacing: 7) {
                             Image(systemName: remember ? "checkmark.square.fill" : "square").foregroundStyle(remember ? Theme.blue : Theme.muted)
-                            Text("记住登录状态（7天）").font(.system(size: 13))
+                            Text("记住登录状态（7天）").scaledFont(13)
                         }
                     }.buttonStyle(.plain)
                     Spacer()

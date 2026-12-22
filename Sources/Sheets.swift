@@ -58,7 +58,7 @@ struct BottomPanel<Content: View>: View {
                     .accessibilityIdentifier("panel-grip")
                 if let title {
                     HStack {
-                        Text(title).font(.system(size: 19, weight: .bold))
+                        Text(title).scaledFont(19, .bold)
                         Spacer()
                         Button { model.close() } label: {
                             Icon("ic-x", 17).frame(width: 32, height: 32).background(Theme.line, in: Circle())
@@ -88,7 +88,7 @@ struct CounterPanel: View {
     let done: () -> Void
     var body: some View {
         BottomPanel {
-            Text(title).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.muted)
+            Text(title).scaledFont(14, .bold).foregroundStyle(Theme.muted)
             VStack(spacing: 12) {
                 let numbers = options.filter { $0 != 0 }
                 ForEach(Array(stride(from: 0, to: numbers.count, by: 2)), id: \.self) { i in
@@ -110,8 +110,8 @@ struct CounterPanel: View {
             Haptics.selection()
         } label: {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text(n == 0 ? "全部" : "\(n)").font(.system(size: n == 0 ? 24 : 38, weight: .bold)).monospacedDigit()
-                if n != 0 { Text(unit).font(.system(size: 14)).opacity(0.75) }
+                Text(n == 0 ? "全部" : "\(n)").scaledFont(n == 0 ? 24 : 38, .bold).monospacedDigit()
+                if n != 0 { Text(unit).scaledFont(14).opacity(0.75) }
             }
             .foregroundStyle(on ? Color.white : Theme.ink)
             .frame(maxWidth: .infinity).frame(height: height)
@@ -132,17 +132,17 @@ struct Keypad: View {
     var body: some View {
         BottomPanel {
             HStack {
-                Text("选择号码").font(.system(size: 19, weight: .bold))
+                Text("选择号码").scaledFont(19, .bold)
                 Spacer()
-                Button(action: close) { Image(systemName: "xmark").font(.system(size: 16, weight: .medium)).frame(width: 30, height: 30).contentShape(Rectangle().inset(by: -7)) }
+                Button(action: close) { Image(systemName: "xmark").scaledFont(16, .medium).frame(width: 30, height: 30).contentShape(Rectangle().inset(by: -7)) }
                     .buttonStyle(.plain).accessibilityLabel("关闭")
             }
             HStack(spacing: 8) {
                 ForEach(draft.indices, id: \.self) { i in
                     Button { current = i } label: {
                         HStack(spacing: 8) {
-                            Text("号\(i + 1)").font(.system(size: 11)).foregroundStyle(Theme.muted)
-                            Text(String(format: "%02d", draft[i])).font(.system(size: 21, weight: .bold)).foregroundStyle(Theme.blue)
+                            Text("号\(i + 1)").scaledFont(11).foregroundStyle(Theme.muted)
+                            Text(String(format: "%02d", draft[i])).scaledFont(21, .bold).foregroundStyle(Theme.blue)
                         }
                         .frame(maxWidth: .infinity).frame(height: 48)
                         .background(Theme.white, in: Capsule())
@@ -157,7 +157,7 @@ struct Keypad: View {
                         if current < draft.count - 1 { current += 1 }
                         Haptics.selection()
                     } label: {
-                        Text(String(format: "%02d", n)).font(.system(size: 15, weight: .bold)).monospacedDigit()
+                        Text(String(format: "%02d", n)).scaledFont(15, .bold).monospacedDigit()
                             .foregroundStyle(draft[current] == n ? Color.white : Theme.blue)
                             .frame(width: 44, height: 44)
                             .background { if draft[current] == n { Circle().fill(Theme.blueFill) } else { Circle().fill(Theme.white) } }

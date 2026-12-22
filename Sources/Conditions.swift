@@ -189,14 +189,14 @@ struct ConditionsView: View {
                 HStack(spacing: 8) {
                     Icon("ic-search", 18).foregroundStyle(Theme.muted)
                     TextField("搜索条件编号，如 0315", text: Bindable(model).condQuery)
-                        .font(.system(size: 16)).keyboardType(.numberPad).focused($typing)
+                        .scaledFont(16).keyboardType(.numberPad).focused($typing)
                         .onChange(of: model.condQuery) { _, q in
                             let clean = String(q.filter { !$0.isWhitespace }.prefix(6))
                             if clean != q { model.condQuery = clean }
                         }
                     if !model.condQuery.isEmpty {
                         Button { model.condQuery = "" } label: {
-                            Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.muted)
+                            Image(systemName: "xmark").scaledFont(13, .semibold).foregroundStyle(Theme.muted)
                                 .frame(width: 28, height: 28)
                         }.buttonStyle(.plain).accessibilityLabel("清空")
                     }
@@ -209,7 +209,7 @@ struct ConditionsView: View {
                         model.condSearching = false
                     }
                 } label: {
-                    Text("取消").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.blue)
+                    Text("取消").scaledFont(15, .semibold).foregroundStyle(Theme.blue)
                 }.buttonStyle(.plain)
             }
             .frame(height: 56)
@@ -221,7 +221,7 @@ struct ConditionsView: View {
             }
         } else {
             HStack(spacing: 10) {
-                Text("条件").font(.system(size: 28, weight: .heavy))
+                Text("条件").scaledFont(28, .heavy)
                 Spacer(minLength: 0)
                 RoundButton(icon: "ic-search") {
                     withAnimation(.spring(duration: 0.3)) { model.condSearching = true }
@@ -315,7 +315,7 @@ private struct CondCell: View {
         let tier = Tier.of(Int((multiple * 100).rounded()))
         VStack(spacing: 3) {
             TierBall(text: text, size: 38, tier: tier, font: font)
-            Text("\(Int((multiple * 100).rounded()))%").font(.system(size: 13, weight: .bold)).monospacedDigit()
+            Text("\(Int((multiple * 100).rounded()))%").scaledFont(13, .bold).monospacedDigit()
                 .foregroundStyle(Tier.text[tier])
                 .offset(x: 3)       // 和首页遗漏一样，数字对齐上面的号码
         }
@@ -337,7 +337,7 @@ private struct CondGrid: View, Equatable {
     var body: some View {
         GridCard {
             if list.isEmpty {
-                Text("没有符合的条件").font(.system(size: 14)).foregroundStyle(Theme.muted)
+                Text("没有符合的条件").scaledFont(14).foregroundStyle(Theme.muted)
                     .frame(maxWidth: .infinity).padding(.vertical, 50)
             } else {
                 FitScroll {
@@ -369,8 +369,8 @@ private struct FavGrid: View {
             if items.isEmpty {
                 VStack(spacing: 8) {
                     Icon("ic-star", 34).foregroundStyle(Theme.muted)
-                    Text("还没有收藏").font(.system(size: 15, weight: .bold))
-                    Text("长按条件，或在分析页点星标收藏").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    Text("还没有收藏").scaledFont(15, .bold)
+                    Text("长按条件，或在分析页点星标收藏").scaledFont(13).foregroundStyle(Theme.muted)
                 }
                 .frame(maxWidth: .infinity).padding(.vertical, 40)
             } else {

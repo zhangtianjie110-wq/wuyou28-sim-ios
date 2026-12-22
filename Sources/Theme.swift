@@ -21,6 +21,19 @@ enum Theme {
                                          startPoint: .topLeading, endPoint: .bottomTrailing)
 }
 
+/// 字体跟着系统的文字大小放大，最多 1.2 倍（再大就放不下固定高度的卡片）；系统是默认或更小时和原来完全一样
+private struct ScaledFont: ViewModifier {
+    @ScaledMetric(relativeTo: .body) private var scale: CGFloat = 1
+    let size: CGFloat
+    let weight: Font.Weight
+    func body(content: Content) -> some View {
+        content.font(.system(size: size * min(1.2, max(1, scale)), weight: weight))
+    }
+}
+extension View {
+    func scaledFont(_ size: CGFloat, _ weight: Font.Weight = .regular) -> some View { modifier(ScaledFont(size: size, weight: weight)) }
+}
+
 /// 预览版里的白色玻璃卡片
 struct Card: ViewModifier {
     @Environment(\.colorScheme) private var scheme
@@ -77,7 +90,7 @@ struct BigButton: View {
                 if busy != nil { ProgressView().tint(.white) }
                 Text(busy ?? title)
             }
-            .font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+            .scaledFont(16, .bold).foregroundStyle(.white)
                 .frame(maxWidth: .infinity).frame(height: height)
                 .background(Theme.blueFill, in: Capsule())
                 .overlay(Capsule().strokeBorder(.white.opacity(0.35), lineWidth: 1))
@@ -113,8 +126,8 @@ struct PillLabel: View {
     let text: String
     var body: some View {
         HStack(spacing: 5) {
-            Text(text).font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.ink)
-            Image(systemName: "chevron.down").font(.system(size: 10, weight: .heavy)).foregroundStyle(Theme.blue)
+            Text(text).scaledFont(13, .bold).foregroundStyle(Theme.ink)
+            Image(systemName: "chevron.down").scaledFont(10, .heavy).foregroundStyle(Theme.blue)
         }
         .padding(.leading, 15).padding(.trailing, 13).frame(height: 34)
         .background(Theme.white, in: Capsule())
@@ -156,7 +169,7 @@ struct PageTitle: View {
     var action: () -> Void = {}
     var body: some View {
         HStack {
-            Text(title).font(.system(size: 28, weight: .heavy))
+            Text(title).scaledFont(28, .heavy)
             Spacer()
             if let icon { RoundButton(icon: icon, active: active, action: action).accessibilityLabel(label) }
         }
@@ -171,7 +184,7 @@ struct BackBar<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
     var body: some View {
         ZStack {
-            Text(title).font(.system(size: 20, weight: .bold))
+            Text(title).scaledFont(20, .bold)
             HStack {
                 RoundButton(icon: "ic-chevron-left", action: back).accessibilityLabel("返回")
                 Spacer()
@@ -196,7 +209,7 @@ struct SegmentBar: View {
                     Haptics.selection()
                 } label: {
                     Text(items[i])
-                        .font(.system(size: 13, weight: on ? .bold : .regular))
+                        .scaledFont(13, on ? .bold : .regular)
                         .foregroundStyle(on ? Theme.blue : Theme.ink)
                         .frame(maxWidth: .infinity).frame(height: 32)
                         .background {
@@ -221,8 +234,8 @@ struct EmptyState: View {
     var body: some View {
         VStack(spacing: 12) {
             Icon(icon, 40).foregroundStyle(Theme.muted)
-            Text(title).font(.system(size: 19, weight: .bold)).padding(.top, 4)
-            Text(sub).font(.system(size: 13)).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+            Text(title).scaledFont(19, .bold).padding(.top, 4)
+            Text(sub).scaledFont(13).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

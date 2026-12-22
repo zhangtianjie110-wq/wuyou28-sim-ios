@@ -64,7 +64,7 @@ struct FilterPanel: View {
                 ForEach(0..<4, id: \.self) { i in
                     let on = draft.tab == i
                     Button { draft.tab = i } label: {
-                        Text(["当前倍数", "上次倍数", "实际赔率", "出现占比"][i]).font(.system(size: 12.5, weight: .bold))
+                        Text(["当前倍数", "上次倍数", "实际赔率", "出现占比"][i]).scaledFont(12.5, .bold)
                             .foregroundStyle(on ? Color.white : Theme.ink)
                             .frame(maxWidth: .infinity).frame(height: 36)
                             .background { if on { Capsule().fill(Theme.blueFill) } else { Capsule().fill(Theme.white) } }
@@ -82,7 +82,7 @@ struct FilterPanel: View {
                     fresh.tab = draft.tab
                     draft = fresh
                 } label: {
-                    Text("重置").font(.system(size: 15, weight: .bold)).frame(width: 110, height: 48).background(Theme.white, in: Capsule())
+                    Text("重置").scaledFont(15, .bold).frame(width: 110, height: 48).background(Theme.white, in: Capsule())
                 }.buttonStyle(PressStyle())
                 BigButton(title: "查看 \(matches) 个条件", height: 48) {
                     keepOrder(0)
@@ -192,12 +192,12 @@ private struct NumberWheel: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            Text(title).font(.system(size: 12)).foregroundStyle(Theme.muted)
+            Text(title).scaledFont(12).foregroundStyle(Theme.muted)
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
                     ForEach(values.indices, id: \.self) { i in
                         let on = i == position
-                        Text(kind.text(values[i])).font(.system(size: on ? 18 : 15, weight: on ? .bold : .medium))
+                        Text(kind.text(values[i])).scaledFont(on ? 18 : 15, on ? .bold : .medium)
                             .foregroundStyle(on ? Theme.blue : Theme.muted)
                             .frame(maxWidth: .infinity).frame(height: 34)
                             .background { if on { Capsule().fill(Theme.white).shadow(color: .black.opacity(0.1), radius: 4, y: 2) } }
@@ -229,12 +229,12 @@ private struct NumberWheel: View {
     private var field: some View {
         HStack(spacing: 4) {
             TextField("不限", text: $text)
-                .font(.system(size: 18, weight: .bold)).foregroundStyle(Theme.blue).multilineTextAlignment(.center)
+                .scaledFont(18, .bold).foregroundStyle(Theme.blue).multilineTextAlignment(.center)
                 .keyboardType(kind == .odd ? .numberPad : .decimalPad)
                 .focused($typing)
                 .accessibilityLabel(title + "，" + kind.hint)
             Button { typing = false } label: {
-                Image(systemName: "checkmark").font(.system(size: 13, weight: .heavy)).foregroundStyle(Theme.blue)
+                Image(systemName: "checkmark").scaledFont(13, .heavy).foregroundStyle(Theme.blue)
                     .frame(width: 30, height: 30)
             }.buttonStyle(.plain)
         }
