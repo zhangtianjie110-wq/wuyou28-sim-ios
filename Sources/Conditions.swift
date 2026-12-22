@@ -306,7 +306,7 @@ private struct FitScroll<Content: View>: View {
     }
 }
 
-/// 一格：号码球 + 遗漏倍数，按四档上色
+/// 一格：号码球 + 遗漏 ÷ 赔率的百分比，按四档上色
 private struct CondCell: View {
     let text: String
     let multiple: Double
@@ -315,7 +315,7 @@ private struct CondCell: View {
         let tier = Tier.of(Int((multiple * 100).rounded()))
         VStack(spacing: 3) {
             TierBall(text: text, size: 38, tier: tier, font: font)
-            Text(String(format: "%.1f倍", (multiple * 10).rounded() / 10)).font(.system(size: 13, weight: .bold)).monospacedDigit()
+            Text("\(Int((multiple * 100).rounded()))%").font(.system(size: 13, weight: .bold)).monospacedDigit()
                 .foregroundStyle(Tier.text[tier])
         }
         .frame(maxWidth: .infinity).frame(height: 74)
