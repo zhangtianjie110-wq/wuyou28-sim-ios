@@ -109,11 +109,19 @@ actor WebAccount {
         return session.user.username
     }
 
-    func signOut() {
+    /// 清掉本机的登录信息，马上生效；notify 时再请服务器注销这次登录（没网也不影响本机退出）
+    func signOut(notify: Bool) async {
+        let cookies = HTTPCookieStorage.shared.cookies(for: origin) ?? []
+        let token = csrf
         csrf = nil
-        for cookie in HTTPCookieStorage.shared.cookies(for: origin) ?? [] {
-            HTTPCookieStorage.shared.deleteCookie(cookie)
-        }
+        for cookie in cookies { HTTPCookieStorage.shared.deleteCookie(cookie) }
+        guard notify, let token, !cookies.isEmpty, let url = URL(string: "/api/logout", relativeTo: origin) else { return }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
+        request.httpMethod = "POST"
+        request.httpShouldHandleCookies = false      // 自己带上旧的 Cookie；退出后马上重新登录也不会互相影响
+        for (name, value) in HTTPCookie.requestHeaderFields(with: cookies) { request.setValue(value, forHTTPHeaderField: name) }
+        request.setValue(token, forHTTPHeaderField: "X-CSRF-Token")
+        _ = try? await transport(request)
     }
 
     func favorites() async throws -> RemoteFavorites {
