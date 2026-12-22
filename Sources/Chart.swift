@@ -5,6 +5,7 @@ import SwiftUI
 struct GapChart: View {
     let stats: Stats
     let shown: Int
+    let odds: Double                    // 1 倍 = 赔率这么多期
     let latest: Int                     // 最新一期的期号，用来推出每一次开出在哪一期
     let time: (Int) -> String?          // 期号 → 开奖时间，没取到是 nil
     private let timesLoaded: Int        // 取到了多少期的时间：变了就重画，白卡上的「…」换成时间
@@ -57,12 +58,13 @@ struct GapChart: View {
     private let data: [Int]
     private let peak: Int
 
-    init(stats: Stats, shown: Int, latest: Int, timesLoaded: Int, time: @escaping (Int) -> String?,
+    init(stats: Stats, shown: Int, odds: Double, latest: Int, timesLoaded: Int, time: @escaping (Int) -> String?,
          needTime: @escaping (Int, [Int]) async -> Void) {
         self.timesLoaded = timesLoaded
         self.needTime = needTime
         self.stats = stats
         self.shown = shown
+        self.odds = odds
         self.latest = latest
         self.time = time
         data = Array(stats.gaps.suffix(shown + 1))
@@ -71,8 +73,9 @@ struct GapChart: View {
 
     private struct Plot {
         let data: [Int]
-        let average: Double
-        let k: Int                      // 刻度最高几倍（最多 6 倍，超过的柱子画截断标记）
+        let odds: Double
+        let unit: Int                   // 每隔几倍写一个刻度
+        let k: Int                      // 刻度最高几倍，跟着最高的那根柱子走
         let width: CGFloat
         let height: CGFloat
         let step: CGFloat               // 每根柱子占多宽
@@ -80,18 +83,23 @@ struct GapChart: View {
         let top: CGFloat
         var maxOffset: CGFloat { max(0, CGFloat(data.count) * step + 10 - width) }
         func x(_ i: Int, _ offset: CGFloat) -> CGFloat { 5 + CGFloat(i) * step + step / 2 - offset }
-        func y(_ v: Double) -> CGFloat { height - 4 - CGFloat(min(v / (Double(k) * average), 1)) * (height - 4 - top) }
+        func y(_ v: Double) -> CGFloat { height - 4 - CGFloat(min(v / (Double(k) * odds), 1)) * (height - 4 - top) }
         func index(_ x: CGFloat, _ offset: CGFloat) -> Int {
             max(0, min(data.count - 1, Int(((x + offset - 5 - step / 2) / step).rounded())))
         }
     }
 
     private func plot(_ size: CGSize) -> Plot {
-        let average = Double(max(1, stats.average))
-        let k = min(6, max(2, Int((Double(peak) / average).rounded(.up))))
+        let height = max(60, size.height - footer)
+        // 和网页版一样：两条刻度线至少隔 22 点，放不下就隔 2、5、10… 倍写一个
+        let need = max(2, Double(peak) / odds)
+        let most = max(2, Int((height - 4 - top) / 22))
+        let unit = [1, 2, 5, 10, 20, 50, 100].first { Int((need / Double($0)).rounded(.up)) <= most }
+            ?? Int((need / Double(most)).rounded(.up))
+        let k = Int((need / Double(unit)).rounded(.up)) * unit
         let width = max(1, size.width - left)
         let step = max(2.5, (width - 10) / CGFloat(max(1, data.count)))
-        return Plot(data: data, average: average, k: k, width: width, height: max(60, size.height - footer),
+        return Plot(data: data, odds: odds, unit: unit, k: k, width: width, height: height,
                     step: step, bar: max(1, min(9, step * 0.58)), top: top)
     }
 
@@ -261,12 +269,14 @@ struct GapChart: View {
             Text(s).font(.system(size: font, weight: weight)).foregroundStyle(color)
         }
 
-        for m in 1...p.k {
-            let y = p.y(Double(m) * p.average)
+        let marks = Array(stride(from: 0, through: p.k, by: p.unit))
+        for m in marks + (p.unit > 1 ? [1] : []) {
+            let y = p.y(Double(m) * p.odds)
             var line = Path()
             line.move(to: CGPoint(x: left - 4, y: y)); line.addLine(to: CGPoint(x: size.width, y: y))
             ctx.stroke(line, with: .color(m == 1 ? Theme.muted.opacity(0.75) : Theme.line),
                        style: StrokeStyle(lineWidth: 1, dash: m == 1 ? [4, 4] : []))
+            guard m % p.unit == 0 else { continue }     // 1 倍的虚线一直画，放不下就不写字
             ctx.draw(text("\(m)倍", 10, m == 1 ? .bold : .medium, m == 1 ? Theme.ink : Theme.muted),
                      at: CGPoint(x: 0, y: y), anchor: .leading)
         }
@@ -282,18 +292,11 @@ struct GapChart: View {
                 let on = selected == i
                 let y = p.y(Double(v))
                 let x = p.x(i, off)
-                let color = on || i == n - 1 ? Theme.blue : v > stats.average ? Color(0x5e9cf5, 0x5e9cf5) : Color(0x93b6f2, 0x4a6fa8)
+                let color = on || i == n - 1 ? Theme.blue : Double(v) > p.odds ? Color(0x5e9cf5, 0x5e9cf5) : Color(0x93b6f2, 0x4a6fa8)
                 var one = bars
                 one.opacity = selected == nil || on ? 1 : 0.45
                 one.fill(Path(roundedRect: CGRect(x: x - p.bar / 2, y: y, width: p.bar, height: max(0, p.height - 4 - y)),
                               cornerRadius: p.bar / 2), with: .color(color))
-                if Double(v) > Double(p.k) * p.average {        // 截断标记
-                    let w = max(5, p.bar + 4), y0 = y + 7
-                    var cut = Path()
-                    cut.move(to: CGPoint(x: x - w / 2, y: y0 + 2)); cut.addLine(to: CGPoint(x: x + w / 2, y: y0 - 1))
-                    cut.move(to: CGPoint(x: x - w / 2, y: y0 + 6)); cut.addLine(to: CGPoint(x: x + w / 2, y: y0 + 3))
-                    one.stroke(cut, with: .color(.white), style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-                }
             }
         }
 
@@ -301,7 +304,7 @@ struct GapChart: View {
         let fb = max(0, min(n - 1, Int(((off + p.width - 5 - p.step) / p.step).rounded(.down))))
         let fy = p.height + footer / 2
         ctx.draw(text(name(fa), 10, .medium, Theme.muted), at: CGPoint(x: left, y: fy), anchor: .leading)
-        ctx.draw(text("1 倍 = \(stats.average) 期", 10, .medium, Theme.muted), at: CGPoint(x: left + p.width / 2, y: fy))
+        ctx.draw(text("1 倍 = 赔率 \(odds == odds.rounded() ? String(Int(odds)) : String(odds)) 期", 10, .medium, Theme.muted), at: CGPoint(x: left + p.width / 2, y: fy))
         let last = fb >= n - 1
         ctx.draw(text(last ? "当前" : name(fb), 10, last ? .bold : .medium, last ? Theme.blue : Theme.muted),
                  at: CGPoint(x: size.width - 2, y: fy), anchor: .trailing)
@@ -320,7 +323,7 @@ struct GapChart: View {
         var c = ctx
         c.translateBy(x: left, y: 0)
         let v = p.data[i]
-        let ratio = Double(v) / p.average
+        let ratio = Double(v) / p.odds
         let tint = ratio >= 3 ? Color(0xe5484d, 0xff7a72) : ratio >= 2 ? Color(0xf08c00, 0xffb34d) : ratio >= 1 ? Theme.blue : Theme.muted
         var guide = Path()
         guide.move(to: CGPoint(x: x, y: 0)); guide.addLine(to: CGPoint(x: x, y: p.height - 4))
