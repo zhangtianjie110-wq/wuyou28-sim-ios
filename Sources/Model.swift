@@ -1067,6 +1067,8 @@ final class Model {
         registered = nil
         filter = nil
         condDir = -1
+        condFav = false; condTail = false; condSearching = false
+        condFirst = nil; condQuery = ""
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshTaskID)
         show(reason)
     }
@@ -1161,7 +1163,11 @@ final class Model {
         #endif
         guard loggedIn, let user = webUser, !filterSyncing else { return }
         filterSyncing = true
-        defer { filterSyncing = false }
+        defer {
+            filterSyncing = false
+            // 等网络的时候换了账号：换新账号的再来一次
+            if loggedIn, webUser != user { Task { await syncFilter() } }
+        }
         do {
             if !store.bool(forKey: filterKey(user)) {
                 let remote = try await account.conditionFilter()

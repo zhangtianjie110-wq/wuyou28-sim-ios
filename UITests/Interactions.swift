@@ -63,9 +63,9 @@ final class Interactions: XCTestCase {
         let row = app.staticTexts["0315 收藏开奖"]
         XCTAssertTrue(row.waitForExistence(timeout: 5))
         row.press(forDuration: 1.2)
-        XCTAssertTrue(app.buttons["清空全部消息"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["清空全部消息"].waitForExistence(timeout: 15))     // 模拟器第一次弹长按菜单要好几秒
         app.buttons["清空全部消息"].tap()
-        XCTAssertTrue(app.buttons["清空"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["清空"].waitForExistence(timeout: 8))
         app.buttons["清空"].tap()
         XCTAssertTrue(app.staticTexts["暂时没有消息"].waitForExistence(timeout: 3))
     }
@@ -327,10 +327,15 @@ final class Interactions: XCTestCase {
         let app = launch("cond")
         let sort = app.buttons["排序"]
         XCTAssertTrue(sort.waitForExistence(timeout: 8))
+        let cells = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'cond-'"))
+        XCTAssertTrue(cells.firstMatch.waitForExistence(timeout: 8))
+        let highest = cells.firstMatch.identifier
         sort.tap()
-        XCTAssertTrue(toast(app, "遗漏倍数从低到高"))
+        // 看网格真的换了顺序；提示只停 1.8 秒，慢的模拟器上抓不到
+        XCTAssertTrue(app.buttons[highest].waitForNonExistence(timeout: 10), "从低到高")
         sort.tap()
-        XCTAssertTrue(toast(app, "遗漏倍数从高到低"))
+        XCTAssertTrue(app.buttons[highest].waitForExistence(timeout: 10), "从高到低")
+        XCTAssertEqual(cells.firstMatch.identifier, highest)
         app.buttons["筛选"].tap()
         XCTAssertTrue(app.staticTexts["筛选条件"].waitForExistence(timeout: 3))
         app.buttons["出现占比"].tap()
@@ -342,6 +347,7 @@ final class Interactions: XCTestCase {
         let cell = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'cond-'")).firstMatch
         XCTAssertTrue(cell.waitForExistence(timeout: 5))
         cell.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["看分析"].waitForExistence(timeout: 15))
         let star = app.buttons["收藏"].exists ? app.buttons["收藏"] : app.buttons["取消收藏"]
         XCTAssertTrue(star.waitForExistence(timeout: 3))
         XCTAssertTrue(app.buttons["看分析"].exists && app.buttons["复制号码"].exists)
