@@ -2,8 +2,6 @@ import SwiftUI
 
 struct HomeView: View {
     @Environment(Model.self) private var model
-    @Environment(\.colorScheme) private var scheme
-    @State private var leaving = false
     var body: some View {
         VStack(spacing: 12) {
             header
@@ -14,9 +12,6 @@ struct HomeView: View {
             }
         }
         .task { await model.askNotification() }
-        .confirmationDialog("退出登录？", isPresented: $leaving, titleVisibility: .visible) {
-            Button("退出登录", role: .destructive) { model.logout() }
-        } message: { Text("收藏和筛选存在账号上，重新登录后都还在") }
     }
 
     private var content: some View {
@@ -110,58 +105,31 @@ struct HomeView: View {
 
     private var header: some View {
         HStack {
-            // 白天 / 黑夜切换
-            Button {
-                Haptics.selection()
-                model.theme = scheme == .dark ? "light" : "dark"
-            } label: {
-                Icon(scheme == .dark ? "ic-moon" : "ic-sun", 20)
-                    .frame(width: 42, height: 42)
-                    .card(21)
+            // 左上角头像进个人中心，右上角消息（和网页版顶栏一样）
+            Button { model.go(.me) } label: {
+                Avatar().frame(width: 42, height: 42).card(21)
             }
             .buttonStyle(PressStyle())
-            .accessibilityLabel(scheme == .dark ? "切换到白天" : "切换到黑夜")
+            .accessibilityLabel("我的")
             Spacer()
-            accountMenu
             Button { model.go(.messages) } label: {
                 Icon("ic-bell", 20)
                     .frame(width: 42, height: 42)
                     .card(21)
                     .overlay(alignment: .topTrailing) {
-                        let unread = model.messages.filter(\.unread).count
-                        if unread > 0 {
-                            Text("\(min(unread, 99))").scaledFont(10, .bold).foregroundStyle(.white)
-                                .frame(minWidth: 17, minHeight: 17).background(Color(0xff3b30, 0xff453a), in: Capsule())
-                                .offset(x: 3, y: -3)
+                        if model.messages.contains(where: \.unread) {
+                            Circle().fill(Color(0xe5362c, 0xff453a)).frame(width: 9, height: 9)
+                                .overlay(Circle().stroke(Theme.white, lineWidth: 2))
+                                .offset(x: -8, y: 8)
                         }
                     }
             }
             .buttonStyle(PressStyle())
             .accessibilityLabel("消息中心")
+            .accessibilityValue(model.messages.contains(where: \.unread) ? "有未读消息" : "")
         }
         .frame(height: 60).padding(.horizontal, 16)
         .overlay { Text("无忧28").scaledFont(20, .bold).allowsHitTesting(false) }
-    }
-
-    /// 账号：看是哪个账号、外观跟随系统、退出登录
-    private var accountMenu: some View {
-        Menu {
-            Section("账号 " + model.accountName) {
-                Picker("外观", selection: Bindable(model).theme) {
-                    Label("跟随系统", systemImage: "circle.lefthalf.filled").tag("auto")
-                    Label("白天", systemImage: "sun.max").tag("light")
-                    Label("黑夜", systemImage: "moon").tag("dark")
-                }.pickerStyle(.menu)
-            }
-            Button(role: .destructive) { leaving = true } label: {
-                Label("退出登录", systemImage: "rectangle.portrait.and.arrow.right")
-            }
-        } label: {
-            Icon("ic-user", 20).foregroundStyle(Theme.ink)
-                .frame(width: 42, height: 42)
-                .card(21)
-        }
-        .accessibilityLabel("账号")
     }
 
     private var drawFace: some View {

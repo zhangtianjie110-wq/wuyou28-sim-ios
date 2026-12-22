@@ -45,6 +45,14 @@ struct PendingStar: Codable, Equatable {
     let start: Int?
 }
 
+/// 个人中心用的账号信息
+struct AccountInfo: Decodable {
+    struct User: Decodable { let username: String; let created: Double }
+    struct Profile: Decodable { let nickname: String }
+    let user: User
+    let profile: Profile
+}
+
 enum AccountError: Error {
     case signedOut               // 会话过期或被注销，要重新登录
     case offline                 // 连不上服务器
@@ -132,6 +140,21 @@ actor WebAccount {
         try await send("PATCH", "/api/app/favorites", Change(key: star.key, saved: star.saved, start: star.start))
     }
 
+    func info() async throws -> AccountInfo { try await send("GET", "/api/account", Optional<Merge>.none) }
+
+    func saveNickname(_ name: String) async throws -> AccountInfo.Profile {
+        struct Body: Encodable { let nickname: String }
+        struct Saved: Decodable { let profile: AccountInfo.Profile }
+        let saved: Saved = try await send("POST", "/api/account/profile", Body(nickname: name))
+        return saved.profile
+    }
+
+    func changePassword(_ current: String, _ fresh: String) async throws {
+        struct Body: Encodable { let current_password: String; let new_password: String }
+        struct Done: Decodable { let ok: Bool }
+        let _: Done = try await send("POST", "/api/settings/password", Body(current_password: current, new_password: fresh))
+    }
+
     func conditionFilter() async throws -> RemoteFilterState {
         try await send("GET", "/api/app/condition-filter", Optional<Merge>.none)
     }
@@ -201,6 +224,16 @@ extension WebAccount {
                 return (json(#"{"detail":"账号或密码不正确"}"#), 401)
             }
             return (json(#"{"csrf":"demo","user":{"username":"demo01"}}"#), 200)
+        case ("GET", "/api/account"):
+            return (json(#"{"user":{"username":"demo01","created":1790000000},"profile":{"nickname":"向日葵"}}"#), 200)
+        case ("POST", "/api/account/profile"):
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any]
+            let name = body?["nickname"] as? String ?? ""
+            return (try JSONSerialization.data(withJSONObject: ["profile": ["nickname": name]]), 200)
+        case ("POST", "/api/settings/password"):
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any]
+            if body?["current_password"] as? String != "demo1234567" { return (json(#"{"detail":"当前密码不正确"}"#), 400) }
+            return (json(#"{"ok":true}"#), 200)
         default:
             return (json(#"{"keys":[],"starts":{}}"#), 200)
         }

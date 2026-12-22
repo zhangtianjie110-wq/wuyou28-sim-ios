@@ -127,8 +127,8 @@ enum DrawTiming {
     }
 }
 
-enum Sheet: Equatable { case count, keypad, filter, records, record }
-enum Screen: Equatable { case tabs, messages }
+enum Sheet: Equatable { case count, keypad, filter, records, record, nickname, password }
+enum Screen: Equatable { case tabs, messages, me }
 enum Tab: Int, CaseIterable {
     case home, cond, analysis
     var title: String { ["首页", "条件", "分析"][rawValue] }
@@ -244,7 +244,6 @@ final class Model {
         pendingWrite = nil
         if let profile { inboxNeedsRetry = !profile.writeInbox(messages, issue: checkedIssue) }
     }
-    var theme = store.string(forKey: "theme") ?? "auto" { didSet { store.set(theme, forKey: "theme") } }
     var remindHit = store.bool(forKey: "remindHit") { didSet { store.set(remindHit, forKey: "remindHit") } }
     var remindSound = store.object(forKey: "remindSound") as? Bool ?? true { didSet { store.set(remindSound, forKey: "remindSound") } }
     var remindQuiet = store.bool(forKey: "remindQuiet") { didSet { store.set(remindQuiet, forKey: "remindQuiet") } }
@@ -361,6 +360,7 @@ final class Model {
             return
         }
         #endif
+        store.removeObject(forKey: "theme")      // 旧版本手动选过的白天、黑夜：现在一律跟随手机系统
         let previous = store.string(forKey: "username") ?? ""
         if store.object(forKey: "simLegacyOwnerV2") == nil {
             store.set(accounts[previous] != nil ? previous : "", forKey: "simLegacyOwnerV2")
@@ -974,7 +974,71 @@ final class Model {
         await syncFavorites()
     }
 
-    /// 正在用的账号名，显示在首页的账号菜单里
+    // MARK: 个人中心
+
+    private(set) var nickname = store.string(forKey: "nickname") ?? ""
+    private var registered: Double?
+    var displayName: String { nickname.isEmpty ? accountName : nickname }
+    /// 注册了多少天，和网页版一样不足一天算一天；没取到是 nil
+    var registeredDays: Int? {
+        registered.map { max(1, Int(((Date().timeIntervalSince1970 - $0) / 86400).rounded(.up))) }
+    }
+
+    func loadAccount() async {
+        guard loggedIn else { return }
+        let user = webUser
+        do {
+            let info = try await account.info()
+            guard loggedIn, webUser == user else { return }
+            registered = info.user.created
+            setNickname(info.profile.nickname)
+        } catch AccountError.signedOut {
+            guard webUser == user else { return }
+            signOut(AccountError.signedOut.text)
+        } catch { }     // 没网：先显示上次的昵称
+    }
+
+    private func setNickname(_ name: String) {
+        nickname = name
+        store.set(name, forKey: "nickname")
+    }
+
+    /// 返回错误说明；nil = 改好了
+    func saveNickname(_ name: String) async -> String? {
+        let user = webUser
+        do {
+            let profile = try await account.saveNickname(name)
+            guard loggedIn, webUser == user else { return nil }
+            setNickname(profile.nickname)
+            close()
+            show("昵称已修改")
+            return nil
+        } catch {
+            return failure(error, user: user)
+        }
+    }
+
+    func changePassword(_ current: String, _ fresh: String) async -> String? {
+        let user = webUser
+        do {
+            try await account.changePassword(current, fresh)
+            guard loggedIn, webUser == user else { return nil }
+            signOut("密码已修改，请重新登录")       // 服务器已经让所有登录失效
+            return nil
+        } catch {
+            return failure(error, user: user)
+        }
+    }
+
+    private func failure(_ error: Error, user: String?) -> String? {
+        if case AccountError.signedOut = error {
+            if webUser == user { signOut(AccountError.signedOut.text) }
+            return nil
+        }
+        return (error as? AccountError)?.text ?? AccountError.offline.text
+    }
+
+    /// 正在用的账号名
     var accountName: String {
         #if DEBUG
         if Model.shotScene != nil { return "demo01" }
@@ -998,6 +1062,8 @@ final class Model {
         starred = []
         favoriteStarts = [:]
         messages = []
+        setNickname("")
+        registered = nil
         filter = nil
         condDir = -1
         BGTaskScheduler.shared.cancel(taskRequestWithIdentifier: Self.refreshTaskID)
@@ -1176,14 +1242,14 @@ final class Model {
         loading = name == "loading"
         late = name == "late"
         maintenance = name == "maint" ? 24 * 60 : 0
-        let screens: [String: Screen] = ["msg": .messages]
+        let screens: [String: Screen] = ["msg": .messages, "me": .me, "nick": .me, "pwd": .me]
         if let s = screens[name] { screen = s }
         if name == "msg" {
             messages = [Message(code: "0315", title: "0315 收藏开奖", detail: "03 - 15"),
                         Message(title: "系统消息", detail: "消息中心已支持分类查看")]
         }
         let sheets: [String: Sheet] = ["count": .count, "keypad": .keypad, "filter": .filter,
-                                       "records": .records]
+                                       "records": .records, "nick": .nickname, "pwd": .password]
         if let s = sheets[name] { sheet = s }
         starred = ["03 15", "04 07", "07 07 07", "13", "尾37"]
         return true

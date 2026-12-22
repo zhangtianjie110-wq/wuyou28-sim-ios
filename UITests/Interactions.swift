@@ -252,33 +252,50 @@ final class Interactions: XCTestCase {
         XCTAssertTrue(app.buttons["miss-13"].waitForExistence(timeout: 3))
     }
 
-    /// 首页账号菜单里退出登录，回到登录页，还能再登录
+    /// 头像进个人中心，退出登录回到登录页，还能再登录
     @MainActor func testLogout() {
         let app = launch("home")
-        let account = app.buttons["账号"]
-        XCTAssertTrue(account.waitForExistence(timeout: 5))
-        account.tap()
-        XCTAssertTrue(app.buttons["退出登录"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["我的"].waitForExistence(timeout: 5))
+        app.buttons["我的"].tap()
+        XCTAssertTrue(app.staticTexts["向日葵"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["账号 demo01"].exists)
         app.buttons["退出登录"].tap()
-        XCTAssertTrue(app.staticTexts["退出登录？"].waitForExistence(timeout: 3))
-        app.buttons["退出登录"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["退出"].waitForExistence(timeout: 3))
+        app.buttons["退出"].tap()
         XCTAssertTrue(app.buttons["登录"].waitForExistence(timeout: 5))
         type(app.textFields["请输入账号"], "demo01")
         type(app.secureTextFields["请输入密码"], "demo1234567")
         app.buttons["登录"].tap()
-        XCTAssertTrue(app.buttons["账号"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["我的"].waitForExistence(timeout: 8))
     }
 
-    /// 首页白天黑夜切换（切两次恢复原样）
-    @MainActor func testThemeToggle() {
-        let app = launch("home")
-        let toDark = app.buttons["切换到黑夜"], toLight = app.buttons["切换到白天"]
-        XCTAssertTrue(toDark.waitForExistence(timeout: 5) || toLight.exists)
-        let startDark = toLight.exists
-        (startDark ? toLight : toDark).tap()
-        XCTAssertTrue((startDark ? toDark : toLight).waitForExistence(timeout: 3))
-        (startDark ? toDark : toLight).tap()
-        XCTAssertTrue((startDark ? toLight : toDark).waitForExistence(timeout: 3))
+    /// 个人中心：改昵称、收藏进条件页的收藏
+    @MainActor func testNicknameAndFavorites() {
+        let app = launch("me")
+        let row = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "昵称")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["向日葵"].firstMatch.waitForExistence(timeout: 5))
+        row.tap()
+        type(app.textFields["最多 8 个字"], "小无忧")
+        app.buttons["确定"].tap()
+        XCTAssertTrue(app.staticTexts["小无忧"].firstMatch.waitForExistence(timeout: 5))
+        app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "收藏")).firstMatch.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["fav-03 15"].firstMatch.waitForExistence(timeout: 5))
+    }
+
+    /// 改密码：当前密码不对时留在面板里说明，改好后回登录页
+    @MainActor func testChangePassword() {
+        let app = launch("pwd")
+        let current = app.secureTextFields["当前密码"]
+        XCTAssertTrue(current.waitForExistence(timeout: 5))
+        type(current, "wrongpass123")
+        type(app.secureTextFields["新密码（10～64 个字符）"], "newpass1234567")
+        type(app.secureTextFields["再输一次新密码"], "newpass1234567")
+        app.buttons["确定"].tap()
+        XCTAssertTrue(app.staticTexts["当前密码不正确"].waitForExistence(timeout: 5))
+        type(current, "demo1234567")
+        app.buttons["确定"].tap()
+        XCTAssertTrue(app.buttons["登录"].waitForExistence(timeout: 5))
     }
 
     /// 点首页最新一期和值，到分析页看这个和值（一串）
