@@ -10,7 +10,7 @@ struct AnalysisView: View {
                 PageTitle(title: "分析", icon: "ic-star", label: model.starred.contains(model.key) ? "取消收藏" : "收藏", action: { model.toggleStar() })
                     .overlay(alignment: .trailing) {
                         if model.starred.contains(model.key) {
-                            Image(systemName: "star.fill").font(.system(size: 19)).foregroundStyle(Theme.blue)
+                            Image(systemName: "star.fill").scaledFont(19).foregroundStyle(Theme.blue)
                                 .frame(width: 42, height: 42).padding(.trailing, 4)
                                 .background(Circle().fill(Theme.white).padding(.trailing, 4))
                                 .allowsHitTesting(false)
@@ -75,10 +75,10 @@ struct AnalysisView: View {
         VStack(spacing: 8) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("当前遗漏").font(.system(size: 11.5)).foregroundStyle(Theme.muted)
+                    Text("当前遗漏").scaledFont(11.5).foregroundStyle(Theme.muted)
                     HStack(alignment: .firstTextBaseline, spacing: 3) {
-                        Text(String(s.current)).font(.system(size: 32, weight: .bold)).monospacedDigit()
-                        Text("期").font(.system(size: 14, weight: .bold))
+                        Text(String(s.current)).scaledFont(32, .bold).monospacedDigit()
+                        Text("期").scaledFont(14, .bold)
                     }.foregroundStyle(Theme.blue)
                 }
                 Spacer()
@@ -101,8 +101,8 @@ struct AnalysisView: View {
         return HStack(spacing: 8) {
             ForEach(items.indices, id: \.self) { i in
                 VStack(spacing: 2) {
-                    Text(items[i].0).font(.system(size: 11)).foregroundStyle(Theme.muted)
-                    Text(items[i].1).font(.system(size: 18, weight: .bold)).monospacedDigit()
+                    Text(items[i].0).scaledFont(11).foregroundStyle(Theme.muted)
+                    Text(items[i].1).scaledFont(18, .bold).monospacedDigit()
                         .foregroundStyle(Theme.blue).lineLimit(1).minimumScaleFactor(0.5)
                 }
                 .padding(.horizontal, 4)
@@ -118,7 +118,7 @@ struct AnalysisView: View {
         let issues = list.filter { $0.seq != nil }.map(\.issue)
         return VStack(spacing: 6) {
             HStack {
-                Text("出现记录").font(.system(size: 16, weight: .bold))
+                Text("出现记录").scaledFont(16, .bold)
                 Spacer()
                 Button { model.open(.records) } label: { PillLabel(text: "最近 \(model.records) 次") }
                     .buttonStyle(PressStyle())
@@ -156,7 +156,7 @@ struct RecordBall: View {
                 // 序号不在球上显示，点开弹窗里有；只给「当前」那颗加标记
                 if current {
                     Text("当前")
-                        .font(.system(size: 8, weight: .heavy))
+                        .scaledFont(8, .heavy)
                         .foregroundStyle(Color.white)
                         .padding(.horizontal, 4).frame(minWidth: 20).frame(height: 13)
                         .background(Theme.blue, in: Capsule())
@@ -185,7 +185,7 @@ struct RecordPanel: View {
                 row("间隔 ÷ 赔率", Text("\(o.percent)%").foregroundStyle(Tier.color(o.percent)))
                 // 下一期只看和值，放在列表最后一行
                 HStack {
-                    Text("下一期和值").font(.system(size: 13.5)).foregroundStyle(Theme.muted)
+                    Text("下一期和值").scaledFont(13.5).foregroundStyle(Theme.muted)
                     Spacer()
                     next
                 }
@@ -203,7 +203,7 @@ struct RecordPanel: View {
     @ViewBuilder private var next: some View {
         let issue = occurrence.issue + 1
         if occurrence.seq == nil || issue > model.latestIssue {
-            Text("还没开奖").font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.blue)
+            Text("还没开奖").scaledFont(14, .bold).foregroundStyle(Theme.blue)
         } else if let sum = model.sum(at: issue) {
             Ball(text: String(format: "%02d", sum), size: 36, hot: true, font: 15)
         }
@@ -211,9 +211,9 @@ struct RecordPanel: View {
 
     private func row(_ title: String, _ value: Text, last: Bool = false) -> some View {
         HStack {
-            Text(title).font(.system(size: 13.5)).foregroundStyle(Theme.muted)
+            Text(title).scaledFont(13.5).foregroundStyle(Theme.muted)
             Spacer()
-            value.font(.system(size: 14, weight: .bold)).monospacedDigit()
+            value.scaledFont(14, .bold).monospacedDigit()
         }
         .padding(.horizontal, 14).frame(height: 48)
         .overlay(alignment: .bottom) { if !last { Theme.line.frame(height: 1) } }

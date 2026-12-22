@@ -42,16 +42,16 @@ struct HomeView: View {
             VStack(spacing: 0) {
                 if model.offline {
                     Icon("ic-wifi-off", 48).foregroundStyle(Theme.muted)
-                    Text("网络连接失败").font(.system(size: 19, weight: .bold)).padding(.top, 20)
-                    Text("请检查网络后再试").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    Text("网络连接失败").scaledFont(19, .bold).padding(.top, 20)
+                    Text("请检查网络后再试").scaledFont(13).foregroundStyle(Theme.muted)
                         .padding(.top, 10).padding(.bottom, 26)
                     Button { model.retry() } label: {
-                        Text("重新加载").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.blue)
+                        Text("重新加载").scaledFont(15, .bold).foregroundStyle(Theme.blue)
                             .padding(.horizontal, 28).frame(height: 44).card(22)
                     }.buttonStyle(PressStyle())
                 } else {
                     ProgressView().controlSize(.large)
-                    Text("加载中").font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 14)
+                    Text("加载中").scaledFont(13).foregroundStyle(Theme.muted).padding(.top, 14)
                 }
             }
             .frame(maxWidth: .infinity)
@@ -80,21 +80,21 @@ struct HomeView: View {
         VStack(spacing: 0) {
             HStack(spacing: 7) {
                 Icon("ic-wrench", 18).foregroundStyle(Color(0xe8850c, 0xe8850c))
-                Text("系统维护中").font(.system(size: 15, weight: .bold))
+                Text("系统维护中").scaledFont(15, .bold)
             }
             Text(String(format: "%02d:%02d", model.maintenance / 60, model.maintenance % 60))
-                .font(.system(size: 52, weight: .bold)).monospacedDigit().foregroundStyle(Theme.blue)
+                .scaledFont(52, .bold).monospacedDigit().foregroundStyle(Theme.blue)
                 .padding(.top, 8).padding(.bottom, 2)
-            Text("\(model.maintenanceEnd) 恢复开奖").font(.system(size: 13)).foregroundStyle(Theme.muted)
+            Text("\(model.maintenanceEnd) 恢复开奖").scaledFont(13).foregroundStyle(Theme.muted)
         }
     }
 
     private var lateFace: some View {
         VStack(spacing: 0) {
             Icon("ic-clock", 40).foregroundStyle(Color(0xe8850c, 0xe8850c))
-            Text("开奖结果延迟").font(.system(size: 19, weight: .bold)).padding(.top, 12)
+            Text("开奖结果延迟").scaledFont(19, .bold).padding(.top, 12)
             Text("第 \(String((model.draws.first?.issue ?? 0) + 1)) 期 · 出结果后自动更新")
-                .font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 8)
+                .scaledFont(13).foregroundStyle(Theme.muted).padding(.top, 8)
         }
     }
 
@@ -102,9 +102,9 @@ struct HomeView: View {
     private var offlineFace: some View {
         VStack(spacing: 0) {
             Icon("ic-wifi-off", 40).foregroundStyle(Theme.muted)
-            Text("网络连接失败").font(.system(size: 19, weight: .bold)).padding(.top, 12)
+            Text("网络连接失败").scaledFont(19, .bold).padding(.top, 12)
             Text("正在自动重连，连上后自动更新")
-                .font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 8)
+                .scaledFont(13).foregroundStyle(Theme.muted).padding(.top, 8)
         }
     }
 
@@ -130,7 +130,7 @@ struct HomeView: View {
                     .overlay(alignment: .topTrailing) {
                         let unread = model.messages.filter(\.unread).count
                         if unread > 0 {
-                            Text("\(min(unread, 99))").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                            Text("\(min(unread, 99))").scaledFont(10, .bold).foregroundStyle(.white)
                                 .frame(minWidth: 17, minHeight: 17).background(Color(0xff3b30, 0xff453a), in: Capsule())
                                 .offset(x: 3, y: -3)
                         }
@@ -140,7 +140,7 @@ struct HomeView: View {
             .accessibilityLabel("消息中心")
         }
         .frame(height: 60).padding(.horizontal, 16)
-        .overlay { Text("无忧28").font(.system(size: 20, weight: .bold)).allowsHitTesting(false) }
+        .overlay { Text("无忧28").scaledFont(20, .bold).allowsHitTesting(false) }
     }
 
     /// 账号：看是哪个账号、外观跟随系统、退出登录
@@ -169,15 +169,15 @@ struct HomeView: View {
         let shown = last.digits + [last.sum]
         return VStack(spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
-                Text("第 \(String(model.waitingForDraw ? last.issue + 1 : last.issue)) 期").font(.system(size: 13.5, weight: .bold))
+                Text("第 \(String(model.waitingForDraw ? last.issue + 1 : last.issue)) 期").scaledFont(13.5, .bold)
                 Spacer()
                 if model.drawing {
                     HStack(spacing: 7) {
                         PulsingDot()
-                        Text("开奖中").font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.blue)
+                        Text("开奖中").scaledFont(15, .bold).foregroundStyle(Theme.blue)
                     }
                 } else {
-                    Text("下期").font(.system(size: 13)).foregroundStyle(Theme.muted)
+                    Text("下期").scaledFont(13).foregroundStyle(Theme.muted)
                     CountdownText(countdown: model.countdown)
                 }
             }
@@ -239,7 +239,7 @@ struct HomeView: View {
     /// 0–27 的遗漏：百分比 = 当前遗漏 ÷ 赔率；按档位上色，点一下去分析
     private var misses: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("遗漏").font(.system(size: 17, weight: .bold)).padding(.horizontal, 4)
+            Text("遗漏").scaledFont(17, .bold).padding(.horizontal, 4)
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 12) {
                 ForEach(model.shownMisses) { x in
                     let percent = Int((Double(x.current) / oddsValue([x.id]) * 100).rounded())
@@ -250,7 +250,7 @@ struct HomeView: View {
                     } label: {
                         VStack(spacing: 3) {
                             TierBall(text: String(format: "%02d", x.id), size: 40, tier: tier, font: 15)
-                            Text("\(percent)%").font(.system(size: 11, weight: tier > 0 ? .heavy : .medium))
+                            Text("\(percent)%").scaledFont(11, tier > 0 ? .heavy : .medium)
                                 .foregroundStyle(tier > 0 ? Tier.text[tier] : Theme.muted)
                                 .lineLimit(1).minimumScaleFactor(0.7)
                                 .offset(x: 2.5)     // 「%」把数字挤到左边：往右挪四分之一个字，和上面的号码对齐（同网页版）
@@ -289,7 +289,7 @@ struct CountdownText: View {
     @ObservedObject var countdown: Countdown
     var body: some View {
         Text(String(format: "%02d:%02d", countdown.seconds / 60, countdown.seconds % 60))
-            .font(.system(size: 18, weight: .bold)).monospacedDigit()
+            .scaledFont(18, .bold).monospacedDigit()
     }
 }
 
