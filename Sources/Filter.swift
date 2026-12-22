@@ -59,7 +59,7 @@ struct FilterPanel: View {
     init(draft: CondFilter) { _draft = State(initialValue: draft) }
 
     var body: some View {
-        BottomPanel(title: "筛选条件") {
+        BottomPanel(title: "筛选条件", dragAll: false) {
             HStack(spacing: 6) {
                 ForEach(0..<4, id: \.self) { i in
                     let on = draft.tab == i
@@ -68,7 +68,7 @@ struct FilterPanel: View {
                             .foregroundStyle(on ? Color.white : Theme.ink)
                             .frame(maxWidth: .infinity).frame(height: 36)
                             .background { if on { Capsule().fill(Theme.blueFill) } else { Capsule().fill(Theme.white) } }
-                    }.buttonStyle(PressStyle())
+                    }.buttonStyle(PressStyle()).accessibilityAddTraits(on ? .isSelected : [])
                 }
             }
             HStack(spacing: 8) {
@@ -217,7 +217,8 @@ private struct NumberWheel: View {
         }
         .frame(maxWidth: .infinity)
         .onAppear { position = values.firstIndex(of: value) }
-        .onChange(of: position) { _, i in
+        .onChange(of: position) { old, i in
+            if old != nil && !editing { Haptics.selection() }       // 每过一个数轻轻一下，和系统滚轮一样
             if let i, i < values.count, values[i] != value, !editing { pick(values[i]) }
         }
         .onChange(of: value) { _, v in

@@ -124,10 +124,25 @@ struct GapChart: View {
             for j in stride(from: min(data.count - 2, i + 250), to: max(0, i - 248), by: -1) { issues.append(issues[issues.count - 1] - data[j]) }
             await needTime(issue(i), issues)
         }
+        .accessibilityElement()
+        .accessibilityLabel("遗漏走势图")
+        .accessibilityValue(spoken)
+        .accessibilityHint("上下轻扫，一次一次往前看")
+        .accessibilityAdjustableAction { way in
+            let i = selected ?? data.count - 1
+            selected = max(0, min(data.count - 1, way == .decrement ? i - 1 : i + 1))
+        }
         .onDisappear { hold?.cancel(); hide?.cancel(); stopGlide(); drift = nil; touch = nil }
         #if DEBUG
         .onAppear { if Model.shotScene == "anachart" { selected = max(0, data.count - 9) } }
         #endif
+    }
+
+    /// 旁白读的内容：选中的那一次，没选就是当前遗漏
+    private var spoken: String {
+        let i = min(selected ?? data.count - 1, data.count - 1)
+        if i == data.count - 1 { return "当前遗漏 \(stats.current) 期，最大间隔 \(stats.maximum) 期" }
+        return "第 \(max(1, stats.count - data.count + 2) + i) 次，间隔 \(data[i]) 期，\(time(issue(i)) ?? "")"
     }
 
     // MARK: 手势

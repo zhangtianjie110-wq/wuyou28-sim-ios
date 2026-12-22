@@ -246,14 +246,17 @@ struct ConditionsView: View {
             ScrollView(.horizontal) {
                 HStack(spacing: 8) {
                     ForEach(0..<28, id: \.self) { i in
-                        Ball(text: twoDigits[i], size: 38, hot: i == model.condFirst, font: 13)
-                            .id(i)
-                            .accessibilityIdentifier("first-\(i)")
-                            .accessibilityAddTraits(model.condFirst == i ? .isSelected : [])
-                            .onTapGesture {
-                                model.condFirst = model.condFirst == i ? nil : i
-                                Haptics.selection()
-                            }
+                        Button {
+                            model.condFirst = model.condFirst == i ? nil : i
+                            Haptics.selection()
+                        } label: {
+                            Ball(text: twoDigits[i], size: 38, hot: i == model.condFirst, font: 13)
+                        }
+                        .buttonStyle(PressStyle())
+                        .id(i)
+                        .accessibilityLabel("首号 \(i)")
+                        .accessibilityIdentifier("first-\(i)")
+                        .accessibilityAddTraits(model.condFirst == i ? .isSelected : [])
                     }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 8)
@@ -284,12 +287,19 @@ private struct GridCard<Content: View>: View {
 
 /// 卡片高度跟着内容走：条件少时卡片就矮，下面不留空框；条件多时最高到底栏上面，里面上下滑
 private struct FitScroll<Content: View>: View {
+    @Environment(Model.self) private var model
     @ViewBuilder var content: () -> Content
     @State private var height: CGFloat = 0
     var body: some View {
-        ScrollView {
-            content()
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+        ScrollViewReader { proxy in
+            ScrollView {
+                content()
+                    .id("top")
+                    .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+            }
+            .onChange(of: model.topTaps) {
+                if model.tab == .cond { withAnimation { proxy.scrollTo("top", anchor: .top) } }
+            }
         }
         .frame(maxHeight: height > 0 ? height : .infinity)
         .scrollBounceBehavior(.basedOnSize)
@@ -332,11 +342,9 @@ private struct CondGrid: View, Equatable {
                 FitScroll {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
                         ForEach(list, id: \.nums) { c in
-                            CondCell(text: c.id, multiple: c.multiple, font: c.id.count > 4 ? 9 : 12)
-                                .onTapGesture { pick(c) }
+                            Button { pick(c) } label: { CondCell(text: c.id, multiple: c.multiple, font: c.id.count > 4 ? 9 : 12) }
+                                .buttonStyle(PressStyle())
                                 .comboMenu(c.nums, model: model)
-                                .accessibilityElement(children: .combine)
-                                .accessibilityAddTraits(.isButton)
                                 .accessibilityIdentifier("cond-" + joinCode(c.nums))
                         }
                     }
@@ -368,10 +376,10 @@ private struct FavGrid: View {
                 FitScroll {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
                         ForEach(items) { f in
-                            let cell = CondCell(text: f.text, multiple: f.multiple, font: f.tail != nil ? 15 : f.text.count > 4 ? 9 : 12)
-                                .onTapGesture { pick(f) }
-                                .accessibilityElement(children: .combine)
-                                .accessibilityAddTraits(.isButton)
+                            let cell = Button { pick(f) } label: {
+                                CondCell(text: f.text, multiple: f.multiple, font: f.tail != nil ? 15 : f.text.count > 4 ? 9 : 12)
+                            }
+                                .buttonStyle(PressStyle())
                                 .accessibilityIdentifier("fav-" + f.key)
                             if f.tail == nil {
                                 cell.comboMenu(f.nums, model: model)
@@ -405,10 +413,10 @@ private struct TailGrid: View {
             FitScroll {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
                     ForEach(order, id: \.self) { t in
-                        CondCell(text: "\(t / 10)\(t % 10)", multiple: Double(items[t].current) / 100, font: 15)
-                            .onTapGesture { pick(t) }
-                            .accessibilityElement(children: .combine)
-                            .accessibilityAddTraits(.isButton)
+                        Button { pick(t) } label: {
+                            CondCell(text: "\(t / 10)\(t % 10)", multiple: Double(items[t].current) / 100, font: 15)
+                        }
+                            .buttonStyle(PressStyle())
                             .accessibilityIdentifier("tail-\(t)")
                     }
                 }

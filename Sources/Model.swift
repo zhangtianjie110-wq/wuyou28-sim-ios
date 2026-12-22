@@ -152,6 +152,7 @@ final class Model {
     static let interval = 210    // 一期 3 分半（和网页版一样）；进度条按它算，更新数据时不会往回跳
 
     var tab: Tab = .home
+    var topTaps = 0              // 在当前页又点了一次底栏：条件网格回到顶部（首页和分析页系统自己会回）
     var screen: Screen = .tabs
     var sheet: Sheet?
     var toast: String?
@@ -418,6 +419,19 @@ final class Model {
         refreshRequested = true
         pollIfNeeded()
         armLoadWatchdog()
+    }
+
+    /// 首页下拉刷新：等这次更新完（最多十来秒，断网马上结束）
+    func pullRefresh() async {
+        if polling == nil {
+            refreshRequested = true
+            pollIfNeeded()
+        }
+        // 至少转 0.4 秒，更新太快时不会一闪而过
+        let started = Date()
+        while Date().timeIntervalSince(started) < 0.4 || (polling != nil && Date().timeIntervalSince(started) < 12) {
+            do { try await Task.sleep(for: .milliseconds(100)) } catch { return }
+        }
     }
 
     /// 第一次进首页时用系统自带的框问通知权限（iOS 只会弹这一次）
