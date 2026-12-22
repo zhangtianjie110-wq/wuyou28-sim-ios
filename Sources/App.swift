@@ -8,7 +8,6 @@ struct Wuyou28SimApp: App {
         let model = model
         WindowGroup {
             RootView().environment(model)
-                .preferredColorScheme(model.theme == "light" ? .light : model.theme == "dark" ? .dark : nil)
         }
         .backgroundTask(.appRefresh(Model.refreshTaskID)) {
             await model.backgroundRefresh()
@@ -31,7 +30,7 @@ struct RootView: View {
             if !model.loggedIn {
                 LoginView()
             } else {
-                // 首页一直留在底下：进出消息中心像系统导航一样从上面滑过，右滑返回时边拖边露出首页，
+                // 首页一直留在底下：进出消息中心、个人中心像系统导航一样从上面滑过，右滑返回时边拖边露出首页，
                 // 回来时首页滚动位置也还在
                 tabs
                     .allowsHitTesting(model.screen == .tabs)
@@ -43,6 +42,13 @@ struct RootView: View {
                         .transition(.move(edge: .trailing))
                         .zIndex(1)
                 }
+            }
+            if model.loggedIn && model.screen == .me {
+                MeView()
+                    .background(Theme.bg.ignoresSafeArea())
+                    .swipeBack { model.go(tab: .home) }
+                    .transition(.move(edge: .trailing))
+                    .zIndex(1)
             }
             SheetLayer().zIndex(2)
             if let message = model.toast {

@@ -28,6 +28,8 @@ struct SheetLayer: View {
             CounterPanel(title: "出现记录条数", unit: "次", options: [10, 20, 30, 50, 100], value: Bindable(model).records, done: model.close)
         case .record:
             if let record = model.record { RecordPanel(occurrence: record) }
+        case .nickname: NicknamePanel(name: model.displayName)
+        case .password: PasswordPanel()
         }
     }
 }
