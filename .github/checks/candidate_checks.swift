@@ -319,6 +319,156 @@ extension LiveFeed {
         precondition(times == [3_521_718: "12-22 18:56", 3_000_000: "05-23 12:14"])
     }
 
+    /// 安装包里带的历史：先只补后面几期；和服务器对不上时重新下载全部
+    static func checkBundled(_ root: URL) async throws {
+        let origin = URL(string: "https://example.invalid")!
+        let old = Data((0..<300).map { UInt8($0 * 7 % 28) })
+        let file = root.appending(path: "History.bin")
+        try ((old as NSData).compressed(using: .zlib) as Data).write(to: file)
+        func reply(_ all: Data, after: Int, digest: Data?) throws -> Data {
+            let last = all.count
+            let recent = (0..<100).map { offset -> Draw in
+                let sum = Int(all[last - offset - 1])
+                return Draw(issue: last - offset, minutes: offset, digits: [min(9, sum), min(9, max(0, sum - 9)), max(0, sum - 18)])
+            }
+            return try JSONEncoder().encode(Snapshot(audit: digest.map { Snapshot.Audit(start: 0, end: after, digest: $0) },
+                                                     after: after, last: last, sums: Data(all[after...]), recent: recent, seconds: 30))
+        }
+        UserDefaults.standard.removeObject(forKey: "simHistoryAuditOffsetV1")
+        let grown = old + Data([3, 4])
+        let folder = root.appending(path: "bundled")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let feed = LiveFeed(origin: origin, directory: folder, bundled: file) { request in
+            precondition(request.url?.query == "after=300&verify_recent=true&audit=0")
+            return try reply(grown, after: 300, digest: Data(SHA256.hash(data: old)))
+        }
+        let before = await feed.cached()
+        precondition(before == nil)                 // 没有最近开奖，先不显示
+        let again = await feed.cached()
+        precondition(again == nil)
+        let update = try await feed.refresh(verifyRecent: false)
+        precondition(update.index.sums == [UInt8](grown) && update.recent.first?.issue == 302)
+        let saved = await LiveFeed(origin: origin, directory: folder, bundled: file).cached()
+        precondition(saved?.index.sums == [UInt8](grown))      // 之后用手机里的缓存
+
+        // 包里的历史和服务器不一样：校验不过，改成下载全部
+        var fixed = grown
+        fixed[5] = 27
+        let other = root.appending(path: "bundled-other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let wrong = LiveFeed(origin: origin, directory: other, bundled: file) { request in
+            if request.url?.query == "after=0" { return try reply(fixed, after: 0, digest: nil) }
+            return try reply(fixed, after: 300, digest: Data(SHA256.hash(data: fixed.prefix(300))))
+        }
+        _ = await wrong.cached()
+        let replaced = try await wrong.refresh(verifyRecent: true)
+        precondition(replaced.index.sums == [UInt8](fixed))
+
+        // 包里的文件坏了：当作没有，照旧下载全部
+        let broken = root.appending(path: "Broken.bin")
+        try Data([1, 2, 3]).write(to: broken)
+        let empty = root.appending(path: "bundled-broken")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        let plain = LiveFeed(origin: origin, directory: empty, bundled: broken) { request in
+            precondition(request.url?.query == "after=0")
+            return try reply(grown, after: 0, digest: nil)
+        }
+        _ = await plain.cached()
+        let full = try await plain.refresh(verifyRecent: true)
+        precondition(full.index.sums == [UInt8](grown))
+    }
+
+    /// 发给服务器的消息请求和约定的格式一样；旧服务器没有这个功能时单独认出来
+    static func checkMessageRequests() async throws {
+        let origin = URL(string: "https://example.invalid")!
+        guard let defaults = UserDefaults(suiteName: "message-checks") else { fatalError("defaults") }
+        defaults.set("token", forKey: "webCSRF")
+        let account = WebAccount(origin: origin, defaults: defaults) { request in
+            let path = request.url?.path ?? ""
+            let body = request.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? NSDictionary
+            switch path {
+            case "/api/app/messages": precondition(request.httpMethod == "GET" && body == nil)
+            case "/api/app/messages/read": precondition(body == NSDictionary(dictionary: ["ids": ["101:03 15"]]))
+            case "/api/app/messages/delete": precondition(body == NSDictionary(dictionary: ["through": 104]))
+            case "/api/app/messages/import":
+                let items: [[String: Any]] = [["issue": 101, "key": "03 15", "read": true], ["issue": 102, "key": "尾37", "read": false]]
+                precondition(body == NSDictionary(dictionary: ["items": items]))
+            default: fatalError(path)
+            }
+            if request.httpMethod != "GET" { precondition(request.value(forHTTPHeaderField: "X-CSRF-Token") == "token") }
+            return (Data(#"{"items":[{"id":"101:03 15","issue":101,"key":"03 15","time":null,"read":true}],"unread":0,"last":104}"#.utf8), 200)
+        }
+        guard let pair = MessageBox.hit(issue: 101, key: "03 15", unread: false), let tail = MessageBox.hit(issue: 102, key: "尾37") else { fatalError("hit") }
+        let all = try await account.messages()
+        precondition(all.last == 104 && all.items.first?.read == true && all.items.first?.time == nil)
+        _ = try await account.change(PendingInbox.Step(delete: false, ids: ["101:03 15"], through: 0))
+        _ = try await account.change(PendingInbox.Step(delete: true, ids: [], through: 104))
+        _ = try await account.importMessages([pair, tail])
+        for (status, expected) in [(404, "missing"), (401, "signedOut")] {
+            let other = WebAccount(origin: origin, defaults: defaults) { _ in (Data(#"{"detail":"Not Found"}"#.utf8), status) }
+            do {
+                _ = try await other.messages()
+                fatalError("accepted \(status)")
+            } catch let error as AccountError { precondition("\(error)" == expected) }
+        }
+    }
+
+    /// 消息跟着账号走：编号、合并、没网时排队的已读和删除
+    static func checkMessages() throws {
+        func remote(_ items: String, last: Int) throws -> RemoteMessages {
+            try JSONDecoder().decode(RemoteMessages.self, from: Data("{\"items\":[\(items)],\"unread\":0,\"last\":\(last)}".utf8))
+        }
+        guard let pair = MessageBox.hit(issue: 101, key: "03 15"), let tail = MessageBox.hit(issue: 102, key: "尾37"),
+              let single = MessageBox.hit(issue: 105, key: "13") else { fatalError("hit") }
+        precondition(pair.hitID == "101:03 15" && tail.hitID == "102:尾37" && single.hitID == "105:13")
+        precondition(pair.title == "0315 收藏开奖" && pair.detail == "3 - 15 · 第 101 期" && tail.detail == "尾3 接 尾7 · 第 102 期")
+        precondition(MessageBox.hit(issue: 1, key: "3 15") == nil && MessageBox.hit(issue: 1, key: "99") == nil)
+        let system = Message(title: "系统消息", detail: "消息中心已支持分类查看", date: Date(timeIntervalSince1970: 0))
+        precondition(system.hitID == nil && Message(code: "0315", title: "", detail: "03 - 15").hitID == nil)
+
+        let items = """
+            {"id":"103:03 15","issue":103,"key":"03 15","time":"2026-12-22 18:46:00","read":true},
+            {"id":"101:03 15","issue":101,"key":"03 15","time":"2026-12-22 18:39:00","read":false}
+            """
+        let local = [single, tail, pair, system]
+        let server = try remote(items, last: 103)
+        let merged = MessageBox.merge(local, server, pending: PendingInbox(), limit: 500)
+        // 105 服务器还没算到，留着；102 在别处删了，没了；101 编号不变；系统消息留着
+        precondition(merged.map(\.hitID) == ["105:13", "103:03 15", "101:03 15", nil])
+        precondition(merged.map(\.unread) == [true, false, true, true] && merged[2].id == pair.id)
+        precondition(merged[2].date.timeIntervalSince1970 == 1_797_935_940)
+        precondition(MessageBox.merge(merged, server, pending: PendingInbox(), limit: 500) == merged)
+
+        var pending = PendingInbox()
+        pending.markRead("101:03 15")
+        pending.markDeleted("103:03 15")
+        let waiting = MessageBox.merge(merged, server, pending: pending, limit: 500)
+        precondition(waiting.map(\.hitID) == ["105:13", "101:03 15", nil] && !waiting[1].unread)
+
+        // 先发删除再发已读；发的途中新加的留到下一步
+        guard let first = pending.next else { fatalError("step") }
+        precondition(first == PendingInbox.Step(delete: true, ids: ["103:03 15"], through: 0))
+        pending.markDeleted("102:尾37")
+        pending.finish(first)
+        precondition(pending.next?.ids == ["102:尾37"])
+        pending.deleteAll(through: 104)
+        guard let clear = pending.next else { fatalError("step") }
+        precondition(clear.through == 104 && clear.ids.isEmpty && pending.read.isEmpty && pending.delete.isEmpty)
+        pending.deleteAll(through: 106)
+        pending.finish(clear)
+        precondition(pending.next?.through == 106)
+        guard let last = pending.next else { fatalError("step") }
+        pending.finish(last)
+        precondition(pending.next == nil && pending == PendingInbox())
+        for issue in 1...900 { pending.markRead("\(issue):13") }
+        var sent = 0
+        while let step = pending.next { precondition(step.ids.count <= PendingInbox.batch); sent += step.ids.count; pending.finish(step) }
+        precondition(sent == 900)
+        pending.deleteAll(through: 7)
+        let stored = try JSONDecoder().decode(PendingInbox.self, from: JSONEncoder().encode(pending))
+        precondition(stored == pending)
+    }
+
     static func checkFavoriteScope() {
         let model = Model()
         let previousKey = model.condListKey
@@ -532,6 +682,9 @@ extension LiveFeed {
         checkWebNumbers()
         checkReel()
         try await checkTimes()
+        try checkMessages()
+        try await checkMessageRequests()
+        try await checkBundled(root)
         try Data([0]).write(to: folders[0].appendingPathComponent("stars"))
         precondition(profile.read("stars", fallback: [String]()) == ["07"])
         precondition(LocalProfile(name: "second", root: root).read("stars", fallback: [String]()).isEmpty)

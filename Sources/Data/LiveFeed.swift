@@ -53,13 +53,16 @@ actor LiveFeed {
     private var recentDraws: [Draw] = []
     private let cache: URL
     private let deltaCache: URL
+    private let bundled: URL?
     private let transport: (@Sendable (URLRequest) async throws -> Data)?
 
-    init(origin: URL, directory: URL = .cachesDirectory,
+    /// bundled：安装包里带的开奖历史（.github/scripts/pack_history.py 生成），手机里还没有缓存时先用它，只补后面的几期
+    init(origin: URL, directory: URL = .cachesDirectory, bundled: URL? = nil,
          transport: (@Sendable (URLRequest) async throws -> Data)? = nil) {
         self.origin = origin
         cache = directory.appending(path: "sim-history-v1.json")
         deltaCache = directory.appending(path: "sim-history-v1.delta")
+        self.bundled = bundled
         self.transport = transport
     }
 
@@ -99,13 +102,24 @@ actor LiveFeed {
         return snapshot
     }
 
+    /// 包里的历史对不对，refresh 会拿最近 100 期和一段校验值跟服务器核对，不对就重新下载全部
+    private func unpack() {
+        guard let bundled, let packed = try? Data(contentsOf: bundled),
+              let sums = try? (packed as NSData).decompressed(using: .zlib) as Data,
+              !sums.isEmpty, sums.allSatisfy({ $0 < 28 }) else { return }
+        index.append(sums)
+    }
+
     func cached() -> FeedUpdate? {
         if !recentDraws.isEmpty {
             return FeedUpdate(index: index, recent: recentDraws, deadline: .distantPast)
         }
-        index = HistoryIndex()
+        if !index.sums.isEmpty { return nil }       // 已经放好包里的历史，在等补完新的
         checkpoint = 0
-        guard let snapshot = readPart(cache) else { return nil }
+        guard let snapshot = readPart(cache) else {
+            unpack()
+            return nil          // 包里的没有最近开奖，先不显示，等补完新的
+        }
         checkpoint = snapshot.last
         let latest = readPart(deltaCache) ?? snapshot
         recentDraws = latest.recent
@@ -152,7 +166,8 @@ actor LiveFeed {
         let cursorKey = "simHistoryAuditOffsetV1"
         let saved = UserDefaults.standard.integer(forKey: cursorKey)
         let offset = index.sums.indices.contains(saved) ? saved : 0
-        let check = verifyRecent && !recentDraws.isEmpty ? "&verify_recent=true&audit=\(offset)" : ""
+        // 用包里的历史时一定要最近开奖
+        let check = (verifyRecent || recentDraws.isEmpty) && !index.sums.isEmpty ? "&verify_recent=true&audit=\(offset)" : ""
         let data = try await request("/api/public/draw-history?after=\(index.sums.count)\(check)")
         guard generation == refreshGeneration else { throw CancellationError() }
         let received = Date()

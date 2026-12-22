@@ -76,6 +76,21 @@ struct Message: Codable, Identifiable, Equatable {
     var detail: String
     var date = Date()
     var unread = true
+
+    /// 收藏的写法："0315" → "03 15"，"尾37" 不变；系统消息是 nil
+    var key: String? {
+        guard let code else { return nil }
+        if parseTail(code) != nil { return code }
+        let digits = Array(code)
+        return stride(from: 0, to: digits.count - 1, by: 2).map { String(digits[$0...($0 + 1)]) }.joined(separator: " ")
+    }
+
+    /// 和服务器上的编号一样：「期号:收藏」。系统消息、没写期号的旧消息是 nil
+    var hitID: String? {
+        guard let key, let mark = detail.range(of: "第 ", options: .backwards), detail.hasSuffix(" 期"),
+              let issue = Int(detail[mark.upperBound...].dropLast(2)) else { return nil }
+        return "\(issue):\(key)"
+    }
 }
 
 /// 条件筛选：当前倍数、上次倍数、实际赔率、出现占比（四项同时生效）
@@ -272,7 +287,7 @@ final class Model {
         if DemoDraw.on { return LiveFeed(origin: site, directory: DemoDraw.folder, transport: DemoDraw.transport) }
         if shotScene != nil { return LiveFeed(origin: site, transport: DemoDraw.times) }
         #endif
-        return LiveFeed(origin: site)
+        return LiveFeed(origin: site, bundled: Bundle.main.url(forResource: "History", withExtension: "bin"))
     }
     private let presenter = HitPresenter()
     private let network = NWPathMonitor()
@@ -368,7 +383,8 @@ final class Model {
         }
         // 登录用的是网页版账号；本机旧账号只在第一次登录时把收藏带上去
         let user = store.string(forKey: "webUser") ?? ""
-        if !user.isEmpty, store.double(forKey: "sessionUntil") > Date().timeIntervalSince1970 {
+        // 记住登录的一直算登录着：常用时服务器会自动往后延，真过期了会回 401
+        if !user.isEmpty, store.double(forKey: "sessionUntil") > 0 {
             openProfile(user)
             loggedIn = true
         }
@@ -395,6 +411,7 @@ final class Model {
                 if let self, self.loggedIn {
                     Task { await self.syncFavorites() }
                     Task { await self.syncFilter() }
+                    Task { await self.syncMessages() }
                     await self.askNotification(requestIfNeeded: false)
                 }
             }
@@ -409,6 +426,7 @@ final class Model {
         if loggedIn {
             Task { await syncFavorites() }
             Task { await syncFilter() }
+            Task { await syncMessages() }
         }
     }
 
@@ -476,7 +494,9 @@ final class Model {
         clock = Task { [weak self] in
             while !Task.isCancelled {
                 guard self != nil else { return }
-                if self?.loggedIn == true && UIApplication.shared.applicationState == .active {
+                let state = UIApplication.shared.applicationState
+                // 第一次打开会弹通知权限的框，这时 App 不算在最前面，也照样加载，不用等点完
+                if self?.loggedIn == true && (state == .active || (state == .inactive && self?.loading == true)) {
                     self?.updateTime()
                     self?.pollIfNeeded()
                 }
@@ -714,7 +734,8 @@ final class Model {
         for hit in matches.sorted(by: { $0.issue > $1.issue }) {
             let issue = hit.issue, code = hit.code, favorite = hit.favorite
             let detail = hit.text + " · 第 \(issue) 期"
-            additions.append(Message(code: code, title: "\(code) 收藏开奖", detail: detail))
+            // 账号上已经算到这一期的，消息以服务器为准，不再自己加
+            if issue > remoteIssue, let message = MessageBox.hit(issue: issue, key: favorite) { additions.append(message) }
             if issue == latest, issue == history.sums.count, canNotifyFavorite {
                 let content = UNMutableNotificationContent()
                 content.title = "收藏组合 \(code) 开出了"
@@ -729,6 +750,7 @@ final class Model {
         if additions.isEmpty, pendingWrite == nil, !inboxNeedsRetry, profile?.advanceInbox(to: latest) == true { return }
         if !additions.isEmpty { messages = Array((additions + messages).prefix(Self.messageLimit)) }
         flushMessages()
+        if !matches.isEmpty { Task { await syncMessages() } }
     }
 
     func show(_ message: String) {
@@ -802,11 +824,8 @@ final class Model {
 
     /// 点一条消息：标为已读，有组合的打开分析
     func openMessage(_ message: Message) {
-        if let i = messages.firstIndex(where: { $0.id == message.id }), messages[i].unread { messages[i].unread = false }
-        guard let code = message.code else { return }
-        if parseTail(code) != nil { return openFavorite(code) }
-        let digits = Array(code)
-        openFavorite(stride(from: 0, to: digits.count - 1, by: 2).map { String(digits[$0...($0 + 1)]) }.joined(separator: " "))
+        readMessage(message)
+        if let key = message.key { openFavorite(key) }
     }
 
     /// 分析页正在看的那个：号码组合或尾数条件
@@ -969,9 +988,11 @@ final class Model {
         guard !Task.isCancelled, !loggedIn else { return }
         openProfile(user)
         store.set(user, forKey: "webUser")
-        store.set(remember ? Date().timeIntervalSince1970 + 7 * 86400 : 0, forKey: "sessionUntil")
+        store.set(remember ? Date().timeIntervalSince1970 : 0, forKey: "sessionUntil")     // 大于 0 = 记住登录
+        restoreFilter(user)
         withAnimation { loggedIn = true; screen = .tabs; tab = .home }
         Task { await syncFilter() }
+        Task { await syncMessages() }
         await syncFavorites()
     }
 
@@ -1053,16 +1074,20 @@ final class Model {
     private func signOut(_ reason: String, notify: Bool = false) {
         guard loggedIn else { return }
         if pendingWrite != nil || inboxNeedsRetry { flushMessages() }
-        if let user = webUser { store.set(false, forKey: filterKey(user)) }
+        if let user = webUser { keepFilter(user) }
         store.removeObject(forKey: "webUser")
         store.set(0, forKey: "sessionUntil")
         Task { await account.signOut(notify: notify) }
         withAnimation { loggedIn = false; screen = .tabs; sheet = nil }
         profile = nil
+        // 通知中心里这个账号的开奖通知一起清掉
+        UNUserNotificationCenter.current().removeAllPendingNotificationRequests()
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
         // 换别的账号登录时，不带上这个账号的东西
         starred = []
         favoriteStarts = [:]
         messages = []
+        remoteIssue = 0
         setNickname("")
         registered = nil
         filter = nil
@@ -1107,7 +1132,10 @@ final class Model {
         guard loggedIn, let user = webUser else { return }
         if syncing { syncAgain = true; return }
         syncing = true
-        defer { syncing = false }
+        defer {
+            syncing = false
+            if loggedIn, webUser != user { Task { await syncFavorites() } }     // 途中换了账号：换新账号的再来一次
+        }
         repeat {
             syncAgain = false
             do {
@@ -1118,6 +1146,7 @@ final class Model {
                     store.set(true, forKey: "webMergedLegacy")
                 }
                 while let next = (load(pendingKey(user), [PendingStar]())).first {
+                    guard loggedIn, webUser == user else { return }
                     remote = try await account.change(next)
                     var pending: [PendingStar] = load(pendingKey(user), [])
                     if pending.first == next { pending.removeFirst() }
@@ -1135,6 +1164,100 @@ final class Model {
         } while syncAgain
     }
 
+    // MARK: 消息（收藏开奖存在账号上，和网页版共用；系统消息只在本机）
+
+    @ObservationIgnored private var remoteIssue = 0          // 账号上的消息算到了哪一期；0 = 还没取过，或服务器没有这个功能
+    @ObservationIgnored private var messageSyncing = false
+    @ObservationIgnored private var messageAgain = false
+
+    private func inboxKey(_ user: String) -> String { "pendingInbox:" + user }
+
+    /// 记下已读和删除，再发给服务器
+    private func queueInbox(_ change: (inout PendingInbox) -> Void) {
+        guard let user = webUser else { return }
+        var pending = load(inboxKey(user), PendingInbox())
+        change(&pending)
+        save(inboxKey(user), pending)
+        Task { await syncMessages() }
+    }
+
+    /// 手机上看得到的最新一条是哪一期：全部已读、清空只到这一期，不会动到还没看到的新消息
+    private var newestMessage: Int { messages.compactMap(\.hitID).map(PendingInbox.issue).max() ?? 0 }
+
+    func readMessage(_ message: Message) {
+        guard let i = messages.firstIndex(where: { $0.id == message.id }), messages[i].unread else { return }
+        messages[i].unread = false
+        if let id = message.hitID { queueInbox { $0.markRead(id) } }
+    }
+
+    func readAllMessages() {
+        guard messages.contains(where: \.unread) else { return }
+        var updated = messages
+        for index in updated.indices { updated[index].unread = false }
+        messages = updated
+        let newest = newestMessage
+        if newest > 0 { queueInbox { $0.readAll(through: newest) } }
+    }
+
+    func deleteMessage(_ message: Message) {
+        messages.removeAll { $0.id == message.id }
+        if let id = message.hitID { queueInbox { $0.markDeleted(id) } }
+    }
+
+    func clearMessages() {
+        let newest = newestMessage
+        messages = []
+        if newest > 0 { queueInbox { $0.deleteAll(through: newest) } }
+    }
+
+    /// 和账号对一次消息：第一次先把手机上原有的并上去，再发没发出去的已读和删除，最后换成账号上的。
+    /// 服务器还没有这个功能、没网时，继续用本机的
+    func syncMessages() async {
+        #if DEBUG
+        if let scene = Model.shotScene, scene != "login" { return }      // 从登录页开始的界面测试用假服务器走一遍
+        #endif
+        guard loggedIn, let user = webUser else { return }
+        if messageSyncing { messageAgain = true; return }
+        messageSyncing = true
+        defer {
+            messageSyncing = false
+            if loggedIn, webUser != user { Task { await syncMessages() } }      // 途中换了账号：换新账号的再来一次
+        }
+        let imported = "importedMessages:" + user
+        repeat {
+            messageAgain = false
+            do {
+                var remote: RemoteMessages?
+                if !store.bool(forKey: imported) {
+                    let old = messages.filter { $0.hitID != nil }
+                    for start in stride(from: 0, to: old.count, by: PendingInbox.batch) {
+                        remote = try await account.importMessages(Array(old[start..<min(old.count, start + PendingInbox.batch)]))
+                        guard loggedIn, webUser == user else { return }
+                    }
+                }
+                while let step = load(inboxKey(user), PendingInbox()).next {
+                    remote = try await account.change(step)
+                    var pending = load(inboxKey(user), PendingInbox())
+                    pending.finish(step)
+                    save(inboxKey(user), pending)
+                    guard loggedIn, webUser == user else { return }
+                }
+                let latest: RemoteMessages
+                if let remote { latest = remote } else { latest = try await account.messages() }
+                guard loggedIn, webUser == user, profile != nil else { return }
+                store.set(true, forKey: imported)
+                remoteIssue = latest.last
+                let next = MessageBox.merge(messages, latest, pending: load(inboxKey(user), PendingInbox()), limit: Self.messageLimit)
+                if next != messages { messages = next }
+            } catch AccountError.signedOut {
+                guard webUser == user else { return }
+                return signOut(AccountError.signedOut.text)
+            } catch {
+                return
+            }
+        } while messageAgain
+    }
+
     // MARK: 筛选和排序（存在账号上，和网页版共用）
 
     func applyFilter(_ next: CondFilter?) {
@@ -1148,6 +1271,24 @@ final class Model {
     }
 
     private func filterKey(_ user: String) -> String { "pendingFilter:" + user }
+
+    /// 没网时改的筛选还没发出去就退出了：按账号存着，下次登录同一个账号再接着发
+    private struct SavedFilter: Codable { let filter: CondFilter?; let dir: Int }
+    private func savedFilterKey(_ user: String) -> String { "savedFilter:" + user }
+
+    private func keepFilter(_ user: String) {
+        guard store.bool(forKey: filterKey(user)) else { return }
+        save(savedFilterKey(user), SavedFilter(filter: filter, dir: condDir))
+    }
+
+    private func restoreFilter(_ user: String) {
+        defer { store.removeObject(forKey: savedFilterKey(user)) }
+        guard store.bool(forKey: filterKey(user)) else { return }
+        guard let saved = load(savedFilterKey(user), SavedFilter?.none) else { return store.set(false, forKey: filterKey(user)) }
+        filter = saved.filter
+        condDir = saved.dir > 0 ? 1 : -1
+    }
+
     @ObservationIgnored private var filterSyncing = false
 
     private func queueFilter() {

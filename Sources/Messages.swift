@@ -22,11 +22,7 @@ struct MessagesView: View {
             BackBar(title: "消息中心", back: { model.go(tab: .home) }) {
                 Button {
                     opened = nil
-                    if model.messages.contains(where: \.unread) {
-                        var updated = model.messages
-                        for index in updated.indices { updated[index].unread = false }
-                        model.messages = updated
-                    }
+                    model.readAllMessages()
                     model.show("已全部标为已读")
                 } label: {
                     Text("全部已读").scaledFont(13, .bold).foregroundStyle(groups.isEmpty ? Theme.muted : Theme.blue)
@@ -48,10 +44,11 @@ struct MessagesView: View {
                 .scrollIndicators(.hidden)
             }
         }
+        .task { await model.syncMessages() }       // 打开时看一眼别的手机、网页上的已读和删除
         .confirmationDialog("清空全部消息？", isPresented: $clearing, titleVisibility: .visible) {
             Button("清空", role: .destructive) {
                 opened = nil
-                model.messages = []
+                model.clearMessages()
                 model.show("已清空")
             }
         } message: { Text("清空后不能恢复") }
@@ -79,7 +76,7 @@ struct MessagesView: View {
             if open || live < 0 {
                 Button {
                     opened = nil
-                    model.messages.removeAll { $0.id == m.id }
+                    model.deleteMessage(m)
                     model.show("已删除")
                 } label: {
                     VStack(spacing: 4) { Icon("ic-trash-2", 20); Text("删除").scaledFont(13, .semibold) }
@@ -110,12 +107,10 @@ struct MessagesView: View {
             .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 30, style: .continuous))
             .contextMenu {
                 if m.unread {
-                    Button {
-                        if let i = model.messages.firstIndex(where: { $0.id == m.id }) { model.messages[i].unread = false }
-                    } label: { Label("标为已读", systemImage: "envelope.open") }
+                    Button { model.readMessage(m) } label: { Label("标为已读", systemImage: "envelope.open") }
                 }
                 Button(role: .destructive) {
-                    model.messages.removeAll { $0.id == m.id }
+                    model.deleteMessage(m)
                     model.show("已删除")
                 } label: { Label("删除", systemImage: "trash") }
                 Button(role: .destructive) { clearing = true } label: { Label("清空全部消息", systemImage: "trash.slash") }

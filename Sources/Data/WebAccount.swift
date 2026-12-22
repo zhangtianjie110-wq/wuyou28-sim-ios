@@ -1,7 +1,7 @@
 import Foundation
 
 /// 网页版账号：App 和 wuyoujnd28.com 用同一个账号登录，收藏存在账号上，两边互通。
-/// 登录后服务器发一个 7 天有效的会话 Cookie（存在系统 Cookie 里），
+/// 登录后服务器发一个会话 Cookie（存在系统 Cookie 里）；记住登录的，常用时服务器会自动往后延，
 /// 改收藏时还要带上登录时拿到的 CSRF 口令。
 struct RemoteFavorites: Codable, Equatable {
     let keys: [String]
@@ -56,12 +56,14 @@ struct AccountInfo: Decodable {
 enum AccountError: Error {
     case signedOut               // 会话过期或被注销，要重新登录
     case offline                 // 连不上服务器
+    case missing                 // 服务器版本旧，还没有这个功能
     case message(String)         // 服务器给的原因，比如“账号或密码不正确”
 
     var text: String {
         switch self {
         case .signedOut: return "登录已过期，请重新登录"
         case .offline: return "网络连接失败，请检查网络后重试"
+        case .missing: return "服务器还没有这个功能"
         case .message(let text): return text
         }
     }
@@ -163,6 +165,27 @@ actor WebAccount {
         try await send("PUT", "/api/app/condition-filter", FilterChange(filter: filter, sort: ascending ? "asc" : "desc"))
     }
 
+    func messages() async throws -> RemoteMessages {
+        try await send("GET", "/api/app/messages", Optional<Merge>.none)
+    }
+
+    /// 把已读或删除告诉服务器，拿回账号上完整的消息
+    func change(_ step: PendingInbox.Step) async throws -> RemoteMessages {
+        struct Body: Encodable { let ids: [String]?; let through: Int? }
+        return try await send("POST", step.delete ? "/api/app/messages/delete" : "/api/app/messages/read",
+                              step.through > 0 ? Body(ids: nil, through: step.through) : Body(ids: step.ids, through: nil))
+    }
+
+    /// 把这台手机上原有的收藏开奖消息并到账号上（重复的、对不上开奖结果的服务器会忽略）
+    func importMessages(_ messages: [Message]) async throws -> RemoteMessages {
+        struct Item: Encodable { let issue: Int; let key: String; let read: Bool }
+        struct Body: Encodable { let items: [Item] }
+        return try await send("POST", "/api/app/messages/import", Body(items: messages.compactMap { message in
+            guard let id = message.hitID, let key = message.key else { return nil }
+            return Item(issue: PendingInbox.issue(id), key: key, read: !message.unread)
+        }))
+    }
+
     /// 把这台手机上原来的收藏并到账号上（只加不删）。服务器单次最多收 500 个，分批发。
     func merge(_ keys: [String], starts: [String: Int]) async throws -> RemoteFavorites {
         var result = try await favorites()
@@ -207,6 +230,7 @@ actor WebAccount {
             return try await send(method, path, body, retried: true)
         }
         if status == 404 && login { throw AccountError.message("服务器还没升级到 R99，暂时不能登录") }
+        if status == 404 && path.hasPrefix("/api/app/messages") { throw AccountError.missing }
         if let detail = try? JSONDecoder().decode(Detail.self, from: data) { throw AccountError.message(detail.detail) }
         throw AccountError.message("服务器暂时不可用（\(status)），请稍后重试")
     }
@@ -215,6 +239,28 @@ actor WebAccount {
 #if DEBUG
 extension WebAccount {
     /// 截图和界面测试用的假服务器：账号 demo01 / 密码 demo1234567，不联网
+    /// 账号上的两条收藏开奖，删掉、已读以后记在内存里
+    private final class DemoMessages: @unchecked Sendable {
+        private let lock = NSLock()
+        private var rows: [(issue: Int, key: String, read: Bool)] = [(3_651_280, "03 15", false), (3_651_270, "13", false)]
+        private let last = 3_651_286
+
+        func reply(_ action: String, _ body: [String: Any]?) throws -> Data {
+            lock.lock()
+            defer { lock.unlock() }
+            let ids = body?["ids"] as? [String] ?? [], through = body?["through"] as? Int ?? 0
+            func chosen(_ row: (issue: Int, key: String, read: Bool)) -> Bool {
+                row.issue <= through || ids.contains("\(row.issue):\(row.key)")
+            }
+            if action == "delete" { rows.removeAll(where: chosen) }
+            if action == "read" { for i in rows.indices where chosen(rows[i]) { rows[i].read = true } }
+            let items = rows.map { ["id": "\($0.issue):\($0.key)", "issue": $0.issue, "key": $0.key,
+                                    "time": "2026-12-22 18:46:00", "read": $0.read] as [String: Any] }
+            return try JSONSerialization.data(withJSONObject: ["items": items, "unread": rows.filter { !$0.read }.count, "last": last])
+        }
+    }
+    private static let demoMessages = DemoMessages()
+
     static let demo: Transport = { request in
         func json(_ value: String) -> Data { Data(value.utf8) }
         switch (request.httpMethod ?? "GET", request.url?.path ?? "") {
@@ -234,6 +280,9 @@ extension WebAccount {
             let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any]
             if body?["current_password"] as? String != "demo1234567" { return (json(#"{"detail":"当前密码不正确"}"#), 400) }
             return (json(#"{"ok":true}"#), 200)
+        case (_, let path) where path.hasPrefix("/api/app/messages"):
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any]
+            return (try demoMessages.reply((path as NSString).lastPathComponent, body), 200)
         default:
             return (json(#"{"keys":[],"starts":{}}"#), 200)
         }

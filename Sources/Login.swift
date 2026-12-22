@@ -53,7 +53,7 @@ struct LoginView: View {
                     Button { remember.toggle() } label: {
                         HStack(spacing: 7) {
                             Image(systemName: remember ? "checkmark.square.fill" : "square").foregroundStyle(remember ? Theme.blue : Theme.muted)
-                            Text("记住登录状态（7天）").scaledFont(13)
+                            Text("记住登录状态").scaledFont(13)
                         }
                     }.buttonStyle(.plain)
                     Spacer()

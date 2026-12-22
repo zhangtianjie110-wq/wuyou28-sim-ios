@@ -52,7 +52,12 @@ struct GapChart: View {
     }
     private struct Touch { let origin: CGPoint; let start: Date; let back: CGFloat; var x: CGFloat; var kind: Kind? }
 
-    private let left: CGFloat = 40, top: CGFloat = 12, footer: CGFloat = 18
+    /// 图里的字也跟着系统的文字大小放大，和别处一样最多 1.2 倍；默认大小时和网页版一样
+    @ScaledMetric(relativeTo: .body) private var metric: CGFloat = 1
+    private var zoom: CGFloat { min(1.2, max(1, metric)) }
+    private var left: CGFloat { 40 * zoom }
+    private var footer: CGFloat { 18 * zoom }
+    private let top: CGFloat = 12
 
     /// 要画的那一段数据只在换组合、换次数时算一次；拖动时每帧重画不再复制整段历史
     private let data: [Int]
@@ -91,9 +96,9 @@ struct GapChart: View {
 
     private func plot(_ size: CGSize) -> Plot {
         let height = max(60, size.height - footer)
-        // 两条刻度线至少隔 22 点，放不下就隔 2、5、10… 倍写一个
+        // 两条刻度线至少隔 22 点（字放大时跟着放大），放不下就隔 2、5、10… 倍写一个
         let need = max(2, Double(peak) / odds)
-        let most = max(2, Int((height - top) / 22))
+        let most = max(2, Int((height - top) / (22 * zoom)))
         let unit = [1, 2, 5, 10, 20, 50, 100].first { Int((need / Double($0)).rounded(.up)) <= most }
             ?? Int((need / Double(most)).rounded(.up))
         let k = Int((need / Double(unit)).rounded(.up)) * unit
@@ -266,7 +271,7 @@ struct GapChart: View {
         let first = max(1, stats.count - n + 2)
         func name(_ i: Int) -> String { i == n - 1 ? "当前" : "第 \(first + i) 次" }
         func text(_ s: String, _ font: CGFloat, _ weight: Font.Weight, _ color: Color) -> Text {
-            Text(s).font(.system(size: font, weight: weight)).foregroundStyle(color)
+            Text(s).font(.system(size: font * zoom, weight: weight)).foregroundStyle(color)
         }
 
         // 横线：1 倍是蓝色虚线；0 倍不画线
@@ -378,30 +383,30 @@ struct GapChart: View {
         var r = String(format: "%.2f", ratio)
         while r.hasSuffix("0") { r.removeLast() }
         if r.hasSuffix(".") { r.removeLast() }
-        let area = CGSize(width: 400, height: 100)
-        let number = c.resolve(Text(r).font(.system(size: 28, weight: .heavy)).monospacedDigit().foregroundStyle(color))
-        let unit = c.resolve(Text("倍").font(.system(size: 13, weight: .heavy)).foregroundStyle(color))
+        let area = CGSize(width: 400, height: 200)
+        let number = c.resolve(Text(r).font(.system(size: 28 * zoom, weight: .heavy)).monospacedDigit().foregroundStyle(color))
+        let unit = c.resolve(Text("倍").font(.system(size: 13 * zoom, weight: .heavy)).foregroundStyle(color))
         func line(_ s: String, _ alpha: Double) -> GraphicsContext.ResolvedText {
-            c.resolve(Text(s).font(.system(size: 11.5, weight: .semibold)).monospacedDigit().foregroundStyle(Look.ink.opacity(alpha)))
+            c.resolve(Text(s).font(.system(size: 11.5 * zoom, weight: .semibold)).monospacedDigit().foregroundStyle(Look.ink.opacity(alpha)))
         }
         let first = max(1, stats.count - n + 2)
         let what = line(current ? "当前遗漏 \(v) 期" : "第 \(first + i) 次　间隔 \(v) 期", 1)
         let when = line(current ? "还没开出" : time(issue(i)) ?? "…", 0.7)
         let wn = number.measure(in: area), wu = unit.measure(in: area)
         // 手机窄，卡片宽度跟着文字走；先放在竖线左边，放不下放右边，都放不下就贴边
-        let w = max(current ? 130 : 146, what.measure(in: area).width + 24, wn.width + wu.width + 26)
+        let w = max((current ? 130 : 146) * zoom, what.measure(in: area).width + 24, wn.width + wu.width + 26)
         let bx = x - w - 14 >= 2 ? x - w - 14 : x + 14 + w <= p.width - 2 ? x + 14 : x > p.width / 2 ? 2 : p.width - w - 2
-        let box = Path(roundedRect: CGRect(x: bx, y: 2, width: w, height: 87), cornerRadius: 15)
+        let box = Path(roundedRect: CGRect(x: bx, y: 2, width: w, height: 87 * zoom), cornerRadius: 15)
         c.drawLayer { layer in
             layer.addFilter(.shadow(color: Color(0x141e3c, 0x000000, alpha: 0.25), radius: 6, x: 0, y: 5))
             layer.fill(box, with: .color(Look.card))
         }
         c.stroke(box, with: .color(Theme.line), lineWidth: 1)
         let mid = bx + w / 2, nx = mid - (wn.width + 2 + wu.width) / 2
-        let base = 27 + number.firstBaseline(in: area) - wn.height / 2
-        c.draw(number, at: CGPoint(x: nx, y: 27), anchor: .leading)
+        let base = 27 * zoom + number.firstBaseline(in: area) - wn.height / 2
+        c.draw(number, at: CGPoint(x: nx, y: 27 * zoom), anchor: .leading)
         c.draw(unit, at: CGPoint(x: nx + wn.width + 2, y: base - unit.firstBaseline(in: area) + wu.height / 2), anchor: .leading)
-        c.draw(what, at: CGPoint(x: mid, y: 53))
-        c.draw(when, at: CGPoint(x: mid, y: 71.5))
+        c.draw(what, at: CGPoint(x: mid, y: 53 * zoom))
+        c.draw(when, at: CGPoint(x: mid, y: 71.5 * zoom))
     }
 }
