@@ -20,96 +20,118 @@ private func adaptive(_ light: UInt, _ dark: UInt) -> Color {
     })
 }
 private let ink = adaptive(0x14151a, 0xf2f3f5)
-private let muted = adaptive(0x646a78, 0xa3a8b6)
-private let blue = adaptive(0x0a5fe0, 0x5a9dff)
-private let page = adaptive(0xe8e8e9, 0x1b1d23)
-private let ballFace = adaptive(0xffffff, 0x363944)
+private let muted = adaptive(0x4f5563, 0xb4b9c6)
+private let glass = adaptive(0xf5f7fb, 0x1a1d25)      // 半透明，和旁边的音乐卡片一样透出壁纸
+private let ballFace = adaptive(0xffffff, 0xeef1f7)
+private let staleBall = adaptive(0x7f8796, 0x6d7483)
+private let islandMuted = hex(0xa6a9b2)
 private let orange = hex(0xe8850c)
 
-/// 和首页一样的号码球：普通号码白球蓝字，和值蓝球白字
+/// 普通号码白球蓝字，和值蓝球白字；数据过期后和值球变灰
 private struct LockBall: View {
-    let text: String
+    enum Kind { case number, sum, staleSum }
+    let value: Int?
     let size: CGFloat
-    var hot = false
+    var kind = Kind.number
     var face = ballFace
-    var number = blue
     var body: some View {
         ZStack {
-            if hot {
-                Circle().fill(LinearGradient(colors: [hex(0x2f80f5), hex(0x0a5fe0)], startPoint: .top, endPoint: .bottom))
-                Circle().strokeBorder(.white.opacity(0.45), lineWidth: 1)
-            } else {
-                Circle().fill(face)
+            switch kind {
+            case .number: Circle().fill(face)
+            case .sum: Circle().fill(LinearGradient(colors: [hex(0x2f80f5), hex(0x0a5fe0)], startPoint: .top, endPoint: .bottom))
+            case .staleSum: Circle().fill(staleBall)
             }
-            Text(text).font(.system(size: size * 0.42, weight: .bold)).monospacedDigit()
-                .foregroundStyle(hot ? Color.white : number)
+            Text(value.map(String.init) ?? "-").font(.system(size: size * 0.43, weight: .bold))
+                .foregroundStyle(kind == .number ? hex(0x0a5fe0) : .white)
         }
         .frame(width: size, height: size)
     }
 }
 
-/// 倒计时由系统自己走，不需要 App 一直刷新
+/// 倒计时由系统自己走，不需要 App 一直刷新；到点后停在 0:00
 private struct Countdown: View {
     let state: DrawState
     var size: CGFloat
     var color: Color
+    /// 系统的倒计时文字会占满宽度，先用同样位数的字占位，两边才能对齐
+    private var widest: String {
+        let total = state.nextAt.timeIntervalSince(state.openedAt)
+        return total >= 3600 ? "0:00:00" : total >= 600 ? "00:00" : "0:00"
+    }
     var body: some View {
-        Text(timerInterval: state.openedAt...max(state.nextAt, state.openedAt), countsDown: true)
+        Text(widest).hidden()
+            .overlay(alignment: .trailing) {
+                Text(timerInterval: state.openedAt...max(state.nextAt, state.openedAt), countsDown: true)
+                    .multilineTextAlignment(.trailing)
+                    .foregroundStyle(color)
+            }
             .font(.system(size: size, weight: .bold)).monospacedDigit()
-            .multilineTextAlignment(.trailing)
-            .foregroundStyle(color)
+            .lineLimit(1).fixedSize()
     }
 }
 
+private struct NextDraw: View {
+    let state: DrawState
+    var caption: Color
+    var color: Color
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("下期").font(.system(size: 14, weight: .medium)).foregroundStyle(caption)
+            Countdown(state: state, size: 17, color: color)
+        }
+        .fixedSize()
+    }
+}
+
+private struct DrawProgress: View {
+    let state: DrawState
+    var body: some View {
+        ProgressView(timerInterval: state.openedAt...max(state.nextAt, state.openedAt), countsDown: false) {
+            EmptyView()
+        } currentValueLabel: {
+            EmptyView()
+        }
+        .progressViewStyle(.linear).tint(hex(0x2f80f5))
+    }
+}
+
+/// 四个球平均排开：第一个球贴左边，和值球贴右边，和上面一行文字对齐
 private struct Balls: View {
-    let digits: [Int]
+    let state: DrawState
     var size: CGFloat
-    var labels = true
     var face = ballFace
-    var number = blue
-    var caption = muted
+    private var sum: Int { state.digits.reduce(0, +) }
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(0..<4, id: \.self) { i in
-                VStack(spacing: 4) {
-                    LockBall(text: i == 3 ? "\(digits.reduce(0, +))" : i < digits.count ? "\(digits[i])" : "-",
-                             size: size, hot: i == 3, face: face, number: number)
-                    if labels {
-                        Text(i == 3 ? "和值" : "号码 \(i + 1)").font(.system(size: 10.5)).foregroundStyle(caption)
-                    }
-                }
-                .frame(maxWidth: .infinity)
+            ForEach(0..<3, id: \.self) { i in
+                LockBall(value: i < state.digits.count ? state.digits[i] : nil, size: size, face: face)
+                Spacer(minLength: 0)
             }
+            LockBall(value: sum, size: size, kind: state.phase == .stale ? .staleSum : .sum)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("号码 \(state.digits.map(String.init).joined(separator: "、"))，和值 \(sum)")
     }
 }
 
 private struct LockScreenView: View {
     let state: DrawState
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 14) {
             switch state.phase {
-            case .normal:
+            case .normal, .stale:
                 HStack(alignment: .firstTextBaseline) {
-                    Text("第 \(String(state.issue)) 期").font(.system(size: 13.5, weight: .bold)).foregroundStyle(ink)
+                    Text("第 \(String(state.issue)) 期").font(.system(size: 14, weight: .bold)).foregroundStyle(ink)
                     Spacer()
-                    Text("下期").font(.system(size: 13)).foregroundStyle(muted)
-                    Countdown(state: state, size: 18, color: ink).frame(width: 52)
+                    if state.phase == .normal {
+                        NextDraw(state: state, caption: muted, color: ink)
+                    } else {
+                        Text("打开 App 查看最新").font(.system(size: 14, weight: .medium)).foregroundStyle(muted)
+                    }
                 }
-                Balls(digits: state.digits, size: 46)
-                ProgressView(timerInterval: state.openedAt...max(state.nextAt, state.openedAt), countsDown: false) {
-                    EmptyView()
-                } currentValueLabel: {
-                    EmptyView()
-                }
-                .progressViewStyle(.linear).tint(blue)
-            case .stale:
-                HStack(alignment: .firstTextBaseline) {
-                    Text("第 \(String(state.issue)) 期").font(.system(size: 13.5, weight: .bold)).foregroundStyle(ink)
-                    Spacer()
-                    Text("打开 App 查看最新").font(.system(size: 13)).foregroundStyle(muted)
-                }
-                Balls(digits: state.digits, size: 46)
+                .frame(height: 18)
+                Balls(state: state, size: 52)
+                if state.phase == .normal { DrawProgress(state: state) }
             case .late:
                 Image(systemName: "clock").font(.system(size: 30)).foregroundStyle(orange)
                 Text("开奖结果延迟").font(.system(size: 18, weight: .bold)).foregroundStyle(ink)
@@ -123,7 +145,7 @@ private struct LockScreenView: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .padding(.horizontal, 18).padding(.vertical, 14)
+        .padding(18)
     }
 }
 
@@ -138,33 +160,40 @@ struct DrawLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: DrawActivityAttributes.self) { context in
             LockScreenView(state: displayState(context))
-                .activityBackgroundTint(page.opacity(0.92))
+                .activityBackgroundTint(glass.opacity(0.62))
                 .activitySystemActionForegroundColor(ink)
         } dynamicIsland: { context in
             let state = displayState(context)
-            let sum = "\(state.digits.reduce(0, +))"
+            let sum = LockBall(value: state.digits.reduce(0, +), size: 24, kind: state.phase == .stale ? .staleSum : .sum)
             // 灵动岛底色永远是黑的
             return DynamicIsland {
+                // 三个区域左右留白一样，球才能和上面的文字对齐
                 DynamicIslandExpandedRegion(.leading) {
-                    Text("第 \(String(state.issue)) 期").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
-                        .lineLimit(1).fixedSize().padding(.leading, 6)
+                    Text("第 \(String(state.issue)) 期").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                        .lineLimit(1).fixedSize().frame(height: 22).padding(.leading, 8)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    if state.phase == .normal {
-                        Countdown(state: state, size: 18, color: hex(0x5a9dff)).frame(width: 56).padding(.trailing, 4)
+                    Group {
+                        if state.phase == .normal {
+                            NextDraw(state: state, caption: islandMuted, color: .white)
+                        } else if state.phase == .stale {
+                            Text("待更新").font(.system(size: 14, weight: .medium)).foregroundStyle(islandMuted)
+                        }
                     }
+                    .frame(height: 22).padding(.trailing, 8)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     switch state.phase {
-                    case .normal:
-                        Balls(digits: state.digits, size: 42, face: .white, number: hex(0x0a5fe0), caption: .white.opacity(0.65))
-                            .padding(.top, 4)
-                    case .stale:
-                        VStack(spacing: 6) {
-                            Balls(digits: state.digits, size: 42, face: .white, number: hex(0x0a5fe0), caption: .white.opacity(0.65))
-                            Text("打开 App 查看最新").font(.system(size: 12)).foregroundStyle(.white.opacity(0.65))
+                    case .normal, .stale:
+                        VStack(spacing: state.phase == .normal ? 14 : 10) {
+                            Balls(state: state, size: 48, face: .white)
+                            if state.phase == .normal {
+                                DrawProgress(state: state)
+                            } else {
+                                Text("打开 App 查看最新").font(.system(size: 14, weight: .medium)).foregroundStyle(islandMuted)
+                            }
                         }
-                        .padding(.top, 4)
+                        .padding(.horizontal, 8).padding(.top, 6)
                     case .late:
                         Label("开奖结果延迟", systemImage: "clock").font(.system(size: 16, weight: .bold)).foregroundStyle(orange)
                     case .maintenance:
@@ -173,16 +202,16 @@ struct DrawLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                LockBall(text: sum, size: 24, hot: true)
+                sum
             } compactTrailing: {
                 switch state.phase {
-                case .normal: Countdown(state: state, size: 14, color: hex(0x5a9dff)).frame(width: 42)
-                case .stale: Text("待更新").font(.system(size: 12, weight: .semibold)).foregroundStyle(.white.opacity(0.65))
+                case .normal: Countdown(state: state, size: 15, color: hex(0x6aa7ff))
+                case .stale: Text("待更新").font(.system(size: 12.5, weight: .semibold)).foregroundStyle(islandMuted)
                 case .late: Image(systemName: "clock").foregroundStyle(orange)
                 case .maintenance: Image(systemName: "wrench").foregroundStyle(orange)
                 }
             } minimal: {
-                LockBall(text: sum, size: 22, hot: true)
+                sum
             }
         }
     }
