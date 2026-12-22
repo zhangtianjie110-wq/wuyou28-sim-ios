@@ -3,14 +3,17 @@ on:
   push:
     branches: [claude/project-thread-pi6ljx]
 permissions:
-  contents: read
+  contents: write
 jobs:
   shots:
-    runs-on: macos-26
+    runs-on: macos-15-intel
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: {look: [light, dark]}
     steps:
       - uses: actions/checkout@v6
-        with: {persist-credentials: false}
+        with: {persist-credentials: true}
       - run: |
           d=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)/Contents/Developer
           echo "DEVELOPER_DIR=$d" >> "$GITHUB_ENV"; echo "$d"
@@ -26,11 +29,15 @@ jobs:
           print(p[0]["udid"])')
           xcrun simctl boot "$device"; xcrun simctl bootstatus "$device" -b
           mkdir -p /tmp/shots; chmod 777 /tmp/shots
-          for look in light dark; do
+          for look in ${{ matrix.look }}; do
             xcrun simctl ui "$device" appearance $look
             echo $look > /tmp/shots/look
             xcodebuild -quiet -project Wuyou28Sim.xcodeproj -scheme Wuyou28Interactions -configuration Debug -destination "platform=iOS Simulator,id=$device" -derivedDataPath "$RUNNER_TEMP/dd" -parallel-testing-enabled NO -only-testing:Wuyou28UITests/LockShots test
           done
-      - uses: actions/upload-artifact@v4
+      - name: Save shots to this branch
         if: always()
-        with: {name: lock-shots, path: /tmp/shots, retention-days: 2}
+        run: |
+          mkdir -p shots; for f in /tmp/shots/*.png; do sips -Z 1700 "$f" --out shots/ > /dev/null; done
+          git config user.name "github-actions[bot]"; git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add shots; git commit -m "临时：截图 ${{ matrix.look }}"
+          for i in 1 2 3 4; do git pull --rebase origin "$GITHUB_REF_NAME" && git push origin "HEAD:$GITHUB_REF_NAME" && break; sleep 5; done
