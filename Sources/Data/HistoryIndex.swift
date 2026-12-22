@@ -68,10 +68,11 @@ struct HistoryIndex {
 
     func previous(_ nums: [Int]) -> Int? { hits(nums).intervals.last.map { Int($0) } }
 
+    /// 出现占比：间隔不超过 multiple × 赔率的比例（%），和网页版一样
     func share(_ nums: [Int], within multiple: Double) -> Double? {
         let entry = hits(nums)
         guard entry.count > 1 else { return nil }
-        let limit = multiple * entry.mean
+        let limit = multiple * oddsValue(nums)
         let matched = entry.intervals.reduce(into: 0) { count, interval in
             if Double(interval) <= limit { count += 1 }
         }

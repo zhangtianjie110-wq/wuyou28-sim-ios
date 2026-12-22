@@ -6,7 +6,7 @@ struct HomeView: View {
     var body: some View {
         VStack(spacing: 12) {
             header
-            if model.offline || model.loading {
+            if model.loading || (model.offline && model.draws.isEmpty) {
                 netState
             } else {
                 content
@@ -54,11 +54,13 @@ struct HomeView: View {
         }
     }
 
-    /// 维护和延迟时，开奖卡大小不变，里面换成状态说明
+    /// 维护、断网和延迟时，开奖卡大小不变，里面换成状态说明
     private var hero: some View {
         Group {
             if model.maintenance > 0 {
                 drawFace.hidden().overlay { maintenanceFace }
+            } else if model.stalled {
+                drawFace.hidden().overlay { offlineFace }
             } else if model.late {
                 drawFace.hidden().overlay { lateFace }
             } else {
@@ -87,6 +89,16 @@ struct HomeView: View {
             Icon("ic-clock", 40).foregroundStyle(Color(0xe8850c, 0xe8850c))
             Text("开奖结果延迟").font(.system(size: 19, weight: .bold)).padding(.top, 12)
             Text("第 \(String((model.draws.first?.issue ?? 0) + 1)) 期 · 出结果后自动更新")
+                .font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 8)
+        }
+    }
+
+    /// 断网而且过了开奖时间：卡片大小不变，下面的和值和遗漏照常能看
+    private var offlineFace: some View {
+        VStack(spacing: 0) {
+            Icon("ic-wifi-off", 40).foregroundStyle(Theme.muted)
+            Text("网络连接失败").font(.system(size: 19, weight: .bold)).padding(.top, 12)
+            Text("正在自动重连，连上后自动更新")
                 .font(.system(size: 13)).foregroundStyle(Theme.muted).padding(.top, 8)
         }
     }
@@ -264,7 +276,7 @@ struct CountdownFill: View {
     var body: some View {
         let seconds = shown ?? countdown.seconds
         FlowFill()
-            .frame(width: width * Double(Model.interval - seconds) / Double(Model.interval))
+            .frame(width: width * Double(max(0, Model.interval - seconds)) / Double(Model.interval))
             .onChange(of: countdown.seconds, initial: true) { old, new in
                 if !reduceMotion && old - new == 1 && shown != nil && new > 0 {
                     // 上一段动画的终点就是当前秒，接着匀速走向下一秒，速度不断档

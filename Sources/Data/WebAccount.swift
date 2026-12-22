@@ -8,6 +8,36 @@ struct RemoteFavorites: Codable, Equatable {
     let starts: [String: Int]
 }
 
+/// 账号上存的条件筛选和排序，字段和网页版一样。updated 是空的表示这个账号还没存过
+struct RemoteFilter: Codable, Equatable {
+    var curLo = 0.0
+    var curHi: Double?
+    var lastLo = 0.0
+    var lastHi: Double?
+    var oddLo = 100.0
+    var oddHi: Double?
+    var shareK = 2.5
+    var shareP: Double?
+
+    init(_ f: CondFilter) {
+        curLo = f.curLo; curHi = f.curHi; lastLo = f.lastLo; lastHi = f.lastHi
+        oddLo = f.oddLo; oddHi = f.oddHi; shareK = min(10, f.shareK); shareP = f.shareP
+    }
+
+    func local(tab: Int) -> CondFilter? {
+        var f = CondFilter()
+        f.tab = tab
+        f.curLo = curLo; f.curHi = curHi; f.lastLo = lastLo; f.lastHi = lastHi
+        f.oddLo = oddLo; f.oddHi = oddHi; f.shareK = shareK; f.shareP = shareP
+        return f.isOn ? f : nil
+    }
+}
+struct RemoteFilterState: Decodable {
+    let filter: RemoteFilter?
+    let sort: String
+    let updated: Int?
+}
+
 /// 还没同步到服务器的一次收藏 / 取消收藏
 struct PendingStar: Codable, Equatable {
     let key: String
@@ -40,6 +70,7 @@ actor WebAccount {
     private struct Detail: Decodable { let detail: String }
     private struct Login: Encodable { let username: String; let password: String; let remember: Bool }
     private struct Change: Encodable { let key: String; let saved: Bool; let start: Int? }
+    private struct FilterChange: Encodable { let filter: RemoteFilter?; let sort: String }
     private struct Merge: Encodable { let keys: [String]; let starts: [String: Int] }
 
     private let origin: URL
@@ -91,6 +122,14 @@ actor WebAccount {
 
     func change(_ star: PendingStar) async throws -> RemoteFavorites {
         try await send("PATCH", "/api/app/favorites", Change(key: star.key, saved: star.saved, start: star.start))
+    }
+
+    func conditionFilter() async throws -> RemoteFilterState {
+        try await send("GET", "/api/app/condition-filter", Optional<Merge>.none)
+    }
+
+    func saveConditionFilter(_ filter: RemoteFilter?, ascending: Bool) async throws -> RemoteFilterState {
+        try await send("PUT", "/api/app/condition-filter", FilterChange(filter: filter, sort: ascending ? "asc" : "desc"))
     }
 
     /// 把这台手机上原来的收藏并到账号上（只加不删）。服务器单次最多收 500 个，分批发。

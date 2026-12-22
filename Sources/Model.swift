@@ -118,6 +118,13 @@ enum DrawTiming {
     static func delayed(deadline: Date, now: Date) -> Bool {
         now.timeIntervalSince(deadline) >= grace
     }
+
+    /// 每天 19:00–19:30（北京时间）维护。恢复后第一期要等几分钟，19:40 之前最新一期还是维护前那期不算延迟
+    /// （和服务器 draw_schedule.py 的规则一样）
+    static func resuming(lastDraw minutes: Int, now: Date) -> Bool {
+        let minute = (Int(now.timeIntervalSince1970) / 60 + 480) % 1440
+        return (1170..<1180).contains(minute) && (1130..<1140).contains(minutes)
+    }
 }
 
 enum Sheet: Equatable { case count, keypad, filter, records, record }
@@ -142,7 +149,7 @@ private func save<T: Encodable>(_ key: String, _ value: T) {
 @MainActor
 @Observable
 final class Model {
-    static var interval = 150
+    static let interval = 210    // 一期 3 分半（和网页版一样）；进度条按它算，更新数据时不会往回跳
 
     var tab: Tab = .home
     var screen: Screen = .tabs
@@ -166,10 +173,26 @@ final class Model {
     var landed: Int?
     var count: Int = load("count", 100) { didSet { save("count", count) } }   // 0 = 全部
 
-    var segment = 3
-    var numbers = [7, 7, 7]
+    var segment = 3 { didSet { saveAnalysis() } }
+    var numbers = [7, 7, 7] { didSet { saveAnalysis() } }
     var slot = 2
-    var tail: Int?               // 分析页在看尾数条件（a × 10 + b）；nil = 看号码
+    var tail: Int? { didSet { saveAnalysis() } }     // 分析页在看尾数条件（a × 10 + b）；nil = 看号码
+    /// 上次在分析页看的号码，下次打开接着看（和网页版一样，记在本机）
+    private struct SavedAnalysis: Codable { let segment: Int; let numbers: [Int]; let tail: Int? }
+    private func saveAnalysis() {
+        #if DEBUG
+        if Model.shotScene != nil { return }
+        #endif
+        save("analysis", SavedAnalysis(segment: segment, numbers: numbers, tail: tail))
+    }
+    private func restoreAnalysis() {
+        guard let saved = load("analysis", SavedAnalysis?.none), (1...3).contains(saved.segment), saved.numbers.count == 3,
+              saved.numbers.allSatisfy({ (0...27).contains($0) }), saved.tail.map({ (0...99).contains($0) }) ?? true else { return }
+        numbers = saved.numbers
+        segment = saved.segment
+        slot = saved.segment - 1
+        tail = saved.tail
+    }
     var records: Int = load("records", 20) { didSet { save("records", records) } }   // 出现记录条数
     var record: Occurrence?      // 点开的那条出现记录
     @ObservationIgnored private var profile: LocalProfile?
@@ -185,16 +208,18 @@ final class Model {
     var condSearching = false    // 条件页标题行展开成搜索框
     var condFirst: Int?
     var condQuery = ""
-    var condDir: Int = load("condDir", -1) { didSet { save("condDir", condDir) } }   // -1 从高到低
-    var filter: CondFilter? = CondFilter.migrated(load("filter", nil)) { didSet { save("filter", filter) } }
+    private(set) var condDir: Int = load("condDir", -1) { didSet { save("condDir", condDir) } }   // -1 从高到低
+    private(set) var filter: CondFilter? = CondFilter.migrated(load("filter", nil)) { didSet { save("filter", filter) } }
     @ObservationIgnored var condCache: [String: [Condition]] = [:]
 
     private typealias Inbox = LocalProfile.Inbox
+    private static let messageLimit = 500        // 消息只留最近这么多条
     @ObservationIgnored private var checkedIssue = 0
     @ObservationIgnored private var inboxNeedsRetry = false
     @ObservationIgnored private var pendingWrite: Task<Void, Never>?
     var messages: [Message] = [] {
         didSet {
+            updateBadge()
             guard profile != nil, pendingWrite == nil else { return }
             pendingWrite = Task { [weak self] in
                 guard !Task.isCancelled else { return }
@@ -202,6 +227,18 @@ final class Model {
             }
         }
     }
+    @ObservationIgnored private var badge = -1
+    /// App 图标上的未读数
+    private func updateBadge() {
+        #if DEBUG
+        if Model.shotScene != nil { return }
+        #endif
+        let unread = messages.filter(\.unread).count
+        guard badge != unread else { return }
+        badge = unread
+        UNUserNotificationCenter.current().setBadgeCount(unread)
+    }
+
     private func flushMessages() {
         pendingWrite?.cancel()
         pendingWrite = nil
@@ -214,7 +251,12 @@ final class Model {
 
 
     // 首页状态：接真实数据后由数据层设置
-    var offline = false          // 断网页
+    /// 连不上服务器。手机里有数据时页面照常显示，只提示一下；一点数据都没有才整页显示断网
+    var offline = false {
+        didSet { if offline && !oldValue { warnOffline() } }
+    }
+    private(set) var stalled = false     // 断网而且本期已经过点：开奖卡换成断网说明
+    @ObservationIgnored private var failures = 0
     var loading = false          // 加载中
     var late = false             // 开奖结果延迟
     /// 最近一次拿到的数据里服务器自己也认为本期已过点（倒计时为 0）。
@@ -266,7 +308,7 @@ final class Model {
     @ObservationIgnored private var retryDelay = 2
     /// 首页“加载中”最多等多久（有缓存时只是补几期，没缓存要下载全部历史，给长一点）
     private static let loadTimeout: Duration = .seconds(15)
-    private static let firstLoadTimeout: Duration = .seconds(45)
+    private static let firstLoadTimeout: Duration = .seconds(180)     // 约 2.7 MB，网速慢也让它下完
     @ObservationIgnored private var loadWatchdog: Task<Void, Never>?
     @ObservationIgnored private var loadTimedOut = false
     @ObservationIgnored private var loadRetried = false
@@ -294,7 +336,7 @@ final class Model {
         let inbox = local.restoreInbox()
         checkedIssue = inbox?.issue ?? max(legacy.issue, migrate ? store.integer(forKey: "simCheckedIssueV1") : 0)
         var seenMessages = Set<UUID>()
-        messages = (inbox?.messages ?? legacy.messages).filter { seenMessages.insert($0.id).inserted }
+        messages = Array((inbox?.messages ?? legacy.messages).filter { seenMessages.insert($0.id).inserted }.prefix(Self.messageLimit))
         profile = local
         if !local.migrated, local.save("stars", starred, onlyIfMissing: true),
            local.writeInbox(messages, issue: checkedIssue, onlyIfMissing: true) {
@@ -333,6 +375,8 @@ final class Model {
         if DemoDraw.on { loggedIn = true }
         #endif
         loading = true
+        restoreAnalysis()
+        presenter.open = { [weak self] favorite in self?.openFavorite(favorite) }
         Task.detached(priority: .utility) { _ = ConditionCatalog.searchable.count }
         UNUserNotificationCenter.current().delegate = presenter
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
@@ -349,6 +393,7 @@ final class Model {
                 self?.refreshRequested = true
                 if let self, self.loggedIn {
                     Task { await self.syncFavorites() }
+                    Task { await self.syncFilter() }
                     await self.askNotification(requestIfNeeded: false)
                 }
             }
@@ -360,7 +405,10 @@ final class Model {
             }
         }
         start()
-        if loggedIn { Task { await syncFavorites() } }
+        if loggedIn {
+            Task { await syncFavorites() }
+            Task { await syncFilter() }
+        }
     }
 
     func retry() {
@@ -440,19 +488,32 @@ final class Model {
     }
 
     private func updateTime() {
-        guard !offline, !loading, !draws.isEmpty else { return }
+        guard !loading, !draws.isEmpty else { return }
         let remaining = max(0, Int(deadline.timeIntervalSinceNow.rounded(.up)))
         if maintenance > 0 {
             if maintenance != remaining { maintenance = remaining }
         } else if seconds != remaining { seconds = remaining }
         let expired = remaining == 0
-        let delayed = expired && serverOverdue && DrawTiming.delayed(deadline: deadline, now: Date())
-        if expired && !waitingForDraw && !late { refreshRequested = true }
+        let cut = expired && offline
+        if stalled != cut { stalled = cut }
+        let delayed = expired && !cut && serverOverdue && DrawTiming.delayed(deadline: deadline, now: Date())
+            && !DrawTiming.resuming(lastDraw: draws[0].minutes, now: Date())
+        if expired && !cut && !waitingForDraw && !late { refreshRequested = true }
         if late != delayed { late = delayed }
-        let waiting = expired && !delayed
+        let waiting = expired && !cut && !delayed
         if waitingForDraw != waiting { waitingForDraw = waiting }
         if waiting && reel == nil && !UIAccessibility.isReduceMotionEnabled { startReel(from: draws[0]) }
         if !waiting && rolling == nil && reel != nil { reel = nil }
+    }
+
+    /// 断网 2 秒还没恢复才提示，网络切换时闪一下不打扰
+    private func warnOffline() {
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard let self, self.offline, self.loggedIn, !self.draws.isEmpty,
+                  !self.stalled || self.tab != .home else { return }
+            self.show("网络连接失败，正在自动重连")
+        }
     }
 
     private func startReel(from last: Draw) {
@@ -472,6 +533,7 @@ final class Model {
             guard connected != false else {
                 offline = true
                 loading = false
+                updateTime()
                 nextPoll = .distantFuture
                 return
             }
@@ -487,7 +549,6 @@ final class Model {
                 if let resume = update.maintenanceUntil, maintenanceEnd != resume { maintenanceEnd = resume }
                 let maintenanceSeconds = update.maintenanceUntil == nil ? 0 : remaining
                 if maintenance != maintenanceSeconds { maintenance = maintenanceSeconds }
-                Model.interval = max(150, maintenance > 0 ? 150 : remaining)
                 let countdown = maintenance > 0 ? 0 : remaining
                 if seconds != countdown { seconds = countdown }
                 if let latest = update.recent.first {
@@ -506,12 +567,13 @@ final class Model {
                 loadWatchdog?.cancel()
                 loadTimedOut = false
                 loadRetried = false
+                failures = 0
                 if offline != (connected == false) { offline = connected == false }
                 updateTime()
                 if inboxNeedsRetry { flushMessages() }
                 if let active = profile, checkedIssue < history.sums.count {
                     let savedFavorites = starred
-                    let favorites = savedFavorites.filter { ConditionCatalog.includes(parseKey($0)) }
+                    let favorites = savedFavorites.filter { parseTail($0) == nil }
                     let starts = favoriteStarts
                     var tails: [Int: Int] = [:]
                     for key in savedFavorites { if let t = parseTail(key) { tails[t] = starts[key] ?? 0 } }
@@ -549,8 +611,11 @@ final class Model {
                     refreshRequested = true
                     return
                 }
-                offline = true
+                failures += 1
+                // 偶尔一次请求失败先悄悄重试；连着两次，或者还没拿到过倒计时，才算断网
+                if failures >= 2 || draws.isEmpty || deadline == .distantPast { offline = true }
                 loading = false
+                updateTime()
                 nextPoll = Date().addingTimeInterval(Double(retryDelay))
                 retryDelay = min(60, retryDelay * 2)
             }
@@ -641,13 +706,14 @@ final class Model {
                 content.title = "收藏组合 \(code) 开出了"
                 content.body = detail
                 if remindSound { content.sound = .default }
+                content.userInfo = ["favorite": favorite]       // 点通知时打开这个组合
                 let request = UNNotificationRequest(identifier: "hit-\(issue)-\(code)", content: content, trigger: nil)
                 deliver(request, issue: issue, favorite: favorite)
             }
         }
         checkedIssue = latest
         if additions.isEmpty, pendingWrite == nil, !inboxNeedsRetry, profile?.advanceInbox(to: latest) == true { return }
-        if !additions.isEmpty { messages.insert(contentsOf: additions, at: 0) }
+        if !additions.isEmpty { messages = Array((additions + messages).prefix(Self.messageLimit)) }
         flushMessages()
     }
 
@@ -682,7 +748,7 @@ final class Model {
         return result
     }
 
-    func lastGap(_ nums: [Int]) -> Int { history.previous(nums) ?? 0 }
+    func lastGap(_ nums: [Int]) -> Int? { history.previous(nums) }
     func share(_ nums: [Int], within multiple: Double) -> Double {
         if multiple != shareFactor {
             shares.removeAll(keepingCapacity: true)
@@ -709,6 +775,24 @@ final class Model {
         segment = nums.count
         slot = nums.count - 1
         go(tab: .analysis)
+    }
+
+    /// 点通知或消息：打开开出的那个组合（"13"、"03 15"、"尾37"）
+    func openFavorite(_ key: String) {
+        guard loggedIn else { return }
+        if let value = parseTail(key) { return analyseTail(value) }
+        let nums = parseKey(key)
+        guard validFavorite(key), !nums.isEmpty else { return }
+        analyse(nums)
+    }
+
+    /// 点一条消息：标为已读，有组合的打开分析
+    func openMessage(_ message: Message) {
+        if let i = messages.firstIndex(where: { $0.id == message.id }), messages[i].unread { messages[i].unread = false }
+        guard let code = message.code else { return }
+        if parseTail(code) != nil { return openFavorite(code) }
+        let digits = Array(code)
+        openFavorite(stride(from: 0, to: digits.count - 1, by: 2).map { String(digits[$0...($0 + 1)]) }.joined(separator: " "))
     }
 
     /// 分析页正在看的那个：号码组合或尾数条件
@@ -823,7 +907,7 @@ final class Model {
                 let status = await center.notificationSettings().authorizationStatus
                 guard status.permitsAlerts,
                       !Task.isCancelled, let self, let owner, self.profile === owner, self.canNotifyFavorite,
-                      self.starred.contains(favorite), ConditionCatalog.includes(parseKey(favorite)),
+                      self.starred.contains(favorite),
                       issue > (self.favoriteStarts[favorite] ?? 0),
                       self.draws.first?.issue == issue else { return }
                 do {
@@ -873,6 +957,7 @@ final class Model {
         store.set(user, forKey: "webUser")
         store.set(remember ? Date().timeIntervalSince1970 + 7 * 86400 : 0, forKey: "sessionUntil")
         withAnimation { loggedIn = true; screen = .tabs; tab = .home }
+        Task { await syncFilter() }
         await syncFavorites()
     }
 
@@ -950,6 +1035,61 @@ final class Model {
         } while syncAgain
     }
 
+    // MARK: 筛选和排序（存在账号上，和网页版共用）
+
+    func applyFilter(_ next: CondFilter?) {
+        filter = next
+        queueFilter()
+    }
+
+    func toggleSort() {
+        condDir = -condDir
+        queueFilter()
+    }
+
+    private func filterKey(_ user: String) -> String { "pendingFilter:" + user }
+    @ObservationIgnored private var filterSyncing = false
+
+    private func queueFilter() {
+        guard let user = webUser else { return }
+        store.set(true, forKey: filterKey(user))
+        Task { await syncFilter() }
+    }
+
+    /// 本机改过的先发上去；没改过就用账号上的。没网时先用本机的，下次回到 App 再同步
+    func syncFilter() async {
+        #if DEBUG
+        if Model.shotScene != nil { return }
+        #endif
+        guard loggedIn, let user = webUser, !filterSyncing else { return }
+        filterSyncing = true
+        defer { filterSyncing = false }
+        do {
+            if !store.bool(forKey: filterKey(user)) {
+                let remote = try await account.conditionFilter()
+                guard loggedIn, webUser == user, !store.bool(forKey: filterKey(user)) else { return await sendFilter(user) }
+                if remote.updated != nil {
+                    let next = remote.filter?.local(tab: filter?.tab ?? 0)
+                    if next != filter { filter = next }
+                    let dir = remote.sort == "asc" ? 1 : -1
+                    if dir != condDir { condDir = dir }
+                    return
+                }
+                guard filter != nil || condDir > 0 else { return }      // 账号上还没存过：把本机现在的带上去
+                store.set(true, forKey: filterKey(user))
+            }
+        } catch { return }
+        await sendFilter(user)
+    }
+
+    private func sendFilter(_ user: String) async {
+        while loggedIn, webUser == user, store.bool(forKey: filterKey(user)) {
+            let sent = filter, dir = condDir
+            guard (try? await account.saveConditionFilter(sent.map(RemoteFilter.init), ascending: dir > 0)) != nil else { return }
+            if webUser == user, sent == filter, dir == condDir { store.set(false, forKey: filterKey(user)) }
+        }
+    }
+
     private func applyFavorites(_ remote: RemoteFavorites, user: String) {
         var keys: [String] = []
         var seen = Set<String>()
@@ -1001,6 +1141,7 @@ final class Model {
         if name == "record" { record = Occurrence(seq: nil, issue: 100, gap: 3, percent: 0); sheet = .record }
         count = 100; records = 20; filter = nil; condDir = -1
         offline = name == "offline"
+        stalled = offline
         loading = name == "loading"
         late = name == "late"
         maintenance = name == "maint" ? 24 * 60 : 0

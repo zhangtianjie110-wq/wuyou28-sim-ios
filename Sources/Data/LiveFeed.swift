@@ -44,7 +44,7 @@ actor LiveFeed {
     private let origin: URL
     private let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForResource = 120
+        configuration.timeoutIntervalForResource = 200
         return URLSession(configuration: configuration)
     }()
     private var index = HistoryIndex()

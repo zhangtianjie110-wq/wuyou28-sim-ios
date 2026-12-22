@@ -7,6 +7,7 @@ struct MessagesView: View {
     // 正在被手指拖着的那一条；手势结束或被滚动打断都会自动复位
     @GestureState(resetTransaction: Transaction(animation: .spring(duration: 0.3)))
     private var dragging: Drag?
+    @State private var clearing = false
     private struct Drag { let id: UUID; let dx: CGFloat }
 
     var body: some View {
@@ -47,6 +48,13 @@ struct MessagesView: View {
                 .scrollIndicators(.hidden)
             }
         }
+        .confirmationDialog("清空全部消息？", isPresented: $clearing, titleVisibility: .visible) {
+            Button("清空", role: .destructive) {
+                opened = nil
+                model.messages = []
+                model.show("已清空")
+            }
+        } message: { Text("清空后不能恢复") }
     }
 
     @ViewBuilder private func group(_ title: String, _ items: [Message]) -> some View {
@@ -99,9 +107,22 @@ struct MessagesView: View {
             }
             .padding(.horizontal, 18).frame(height: 78).card(30)
             .contentShape(Rectangle())
+            .contentShape(.contextMenuPreview, RoundedRectangle(cornerRadius: 30, style: .continuous))
+            .contextMenu {
+                if m.unread {
+                    Button {
+                        if let i = model.messages.firstIndex(where: { $0.id == m.id }) { model.messages[i].unread = false }
+                    } label: { Label("标为已读", systemImage: "envelope.open") }
+                }
+                Button(role: .destructive) {
+                    model.messages.removeAll { $0.id == m.id }
+                    model.show("已删除")
+                } label: { Label("删除", systemImage: "trash") }
+                Button(role: .destructive) { clearing = true } label: { Label("清空全部消息", systemImage: "trash.slash") }
+            }
             .onTapGesture {
                 if opened != nil { withAnimation { opened = nil }; return }
-                if let i = model.messages.firstIndex(where: { $0.id == m.id }) { model.messages[i].unread = false }
+                model.openMessage(m)
             }
             // 左滑删除：手指拖到哪，消息就跟到哪；松手按速度和位置决定弹开还是收回
             .simultaneousGesture(DragGesture(minimumDistance: 20, coordinateSpace: .global)

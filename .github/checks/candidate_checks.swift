@@ -161,7 +161,7 @@ extension LiveFeed {
             precondition(index.previous(numbers) == gaps.last)
             let mean = gaps.isEmpty ? 0 : Double(gaps.reduce(0, +)) / Double(gaps.count)
             precondition(index.summary(numbers).mean == mean && stats.average == max(1, Int(mean.rounded())))
-            let within = gaps.filter { Double($0) <= mean }.count
+            let within = gaps.filter { Double($0) <= oddsValue(numbers) }.count
             let expected: Double? = gaps.isEmpty ? nil : 100 * Double(within) / Double(gaps.count)
             precondition(index.share(numbers, within: 1) == expected)
         }
@@ -196,12 +196,13 @@ extension LiveFeed {
         model.condQuery = ""
         model.condKind = 1
         model.append(Data([0, 9, 0, 9, 0, 2]))
-        precondition(model.allConditions().first?.nums == [0, 9])
-        model.condDir = 1
+        // 倍数 = 遗漏 ÷ 赔率：0 9 刚开过，倍数最低
         precondition(model.allConditions().last?.nums == [0, 9])
+        model.condDir = 1
+        precondition(model.allConditions().first?.nums == [0, 9])
         var filter = CondFilter()
-        filter.curLo = 1
-        filter.curHi = 1
+        filter.curLo = 0.0001
+        filter.curHi = 0.0002
         precondition(model.conditionCount(filter) == 1)
         model.filter = filter
         precondition(model.allConditions().map { $0.nums } == [[0, 9]])
@@ -218,6 +219,13 @@ extension LiveFeed {
         precondition(DrawTiming.deadline(previous: midnight, received: later, sameIssue: false, now: later) == later)
         precondition(DrawTiming.deadline(previous: .distantPast, received: midnight, sameIssue: true, now: later) == midnight)
         precondition(DrawTiming.deadline(previous: midnight, received: later, sameIssue: true, now: midnight) == later)
+        // 北京时间 19:29 / 19:30 / 19:39 / 19:40，最新一期是维护前的 18:58 或恢复后的 19:33
+        let resume = midnight.addingTimeInterval(11.5 * 3600)
+        precondition(!DrawTiming.resuming(lastDraw: 1138, now: resume.addingTimeInterval(-1)))
+        precondition(DrawTiming.resuming(lastDraw: 1138, now: resume))
+        precondition(DrawTiming.resuming(lastDraw: 1138, now: resume.addingTimeInterval(599)))
+        precondition(!DrawTiming.resuming(lastDraw: 1138, now: resume.addingTimeInterval(600)))
+        precondition(!DrawTiming.resuming(lastDraw: 1173, now: resume.addingTimeInterval(300)))
     }
     static func checkOdds() {
         precondition(oddsText([0]) == "1000" && oddsText([3]) == "100" && oddsText([13]) == "13.3")
@@ -312,12 +320,6 @@ extension LiveFeed {
     }
 
     static func checkFavoriteScope() {
-        for invalid in [[], [-1], [28], [0, 15, 6], [0, 9, 0, 9]] as [[Int]] {
-            precondition(!ConditionCatalog.includes(invalid))
-        }
-        for valid in [[0], [27], [0, 9], [10, 15, 6]] as [[Int]] {
-            precondition(ConditionCatalog.includes(valid))
-        }
         let model = Model()
         let previousKey = model.condListKey
         model.starred = ["00 15 06"]
@@ -328,6 +330,37 @@ extension LiveFeed {
         model.condQuery = "0001"
         precondition(model.allConditions().contains { $0.id == "0001" })
         precondition(model.conditionCount(CondFilter()) == model.allConditions().count)
+        // 开着筛选时，搜索照样能找到
+        model.append(Data([0, 9]))
+        var filter = CondFilter()
+        filter.curLo = 1000
+        model.filter = filter
+        precondition(model.allConditions().isEmpty)
+        model.condSearching = true
+        precondition(model.allConditions().contains { $0.id == "0001" })
+    }
+
+    /// 倍数和筛选和网页版一致：下面的数由网页版 core.js 在同一段 60000 期数据上算出
+    static func checkWebNumbers() {
+        var state: UInt64 = 28
+        func digit() -> Int { state = state &* 6364136223846793005 &+ 1442695040888963407; return Int((state >> 33) % 10) }
+        let model = Model()
+        model.append(Data((0..<60_000).map { _ in UInt8(digit() + digit() + digit()) }))
+        func filter(_ set: (inout CondFilter) -> Void) -> CondFilter { var f = CondFilter(); set(&f); return f }
+        let filters = [filter { $0.curLo = 1.5; $0.curHi = 3 }, filter { $0.lastLo = 2 }, filter { $0.lastHi = 0.5 },
+                       filter { $0.shareK = 1; $0.shareP = 65 },
+                       filter { $0.curLo = 0.5; $0.lastHi = 2; $0.oddHi = 5000; $0.shareK = 2; $0.shareP = 80 }]
+        let top: [Int: [(String, Int, Double)]] = [
+            1: [("6473", 5901, 6.108063), ("6410", 2191, 5.443478), ("6704", 5616, 5.307125), ("0289", 33906, 5.085951)],
+            2: [("2430", 49139, 8.422288), ("3553", 31043, 7.857794), ("4941", 39887, 6.636220), ("1702", 38834, 6.631942)]]
+        let counts = [1: [121, 82, 273, 304, 280], 2: [919, 616, 1987, 2857, 594]]
+        for kind in 1...2 {
+            model.condKind = kind
+            for (found, web) in zip(model.allConditions(), top[kind]!) {
+                precondition(found.id == web.0 && found.current == web.1 && abs(found.multiple - web.2) < 0.000001, web.0)
+            }
+            precondition(filters.map { model.conditionCount($0) } == counts[kind]!)
+        }
     }
 
     static func checkHistory() throws {
@@ -496,6 +529,7 @@ extension LiveFeed {
         checkConditions()
         checkOdds()
         checkFavoriteScope()
+        checkWebNumbers()
         checkReel()
         try await checkTimes()
         try Data([0]).write(to: folders[0].appendingPathComponent("stars"))

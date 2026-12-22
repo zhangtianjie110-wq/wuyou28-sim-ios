@@ -5,19 +5,13 @@ struct Condition: Identifiable {
     let nums: [Int]
     let id: String          // 条件编号
     let current: Int        // 当前遗漏
-    let average: Int
-    let mean: Double
-    var multiple: Double { mean > 0 ? Double(current) / mean : 0 }
+    let odds: Double
+    var multiple: Double { Double(current) / odds }     // 遗漏 ÷ 赔率，和网页版、首页、出现记录同一个算法
 }
 
 private let twoDigits = (0..<28).map { String(format: "%02d", $0) }
 
 enum ConditionCatalog {
-    static func includes(_ numbers: [Int]) -> Bool {
-        if numbers.count == 1 { return (0...27).contains(numbers[0]) }
-        return ids[numbers] != nil
-    }
-
     static let all = ids.keys.sorted { $0.lexicographicallyPrecedes($1) }
     static let byFirst = Dictionary(grouping: all, by: { $0[0] })
     static let searchable = all.map { numbers in
@@ -54,7 +48,7 @@ extension Model {
 
     private func condition(_ nums: [Int]) -> Condition {
         let s = summary(nums)
-        return Condition(nums: nums, id: ConditionCatalog.ids[nums] ?? joinCode(nums), current: s.current, average: s.average, mean: s.mean)
+        return Condition(nums: nums, id: ConditionCatalog.ids[nums] ?? joinCode(nums), current: s.current, odds: oddsValue(nums))
     }
 
     private func matches(_ c: Condition, _ f: CondFilter?) -> Bool {
@@ -62,17 +56,18 @@ extension Model {
     }
 
     /// 筛选规则本身；不读写 Model，后台线程也能用
-    nonisolated static func passes(_ c: Condition, _ f: CondFilter?, lastGap: ([Int]) -> Int,
+    nonisolated static func passes(_ c: Condition, _ f: CondFilter?, lastGap: ([Int]) -> Int?,
                        share: ([Int], Double) -> Double) -> Bool {
         guard let f, f.isOn else { return true }
         func inRange(_ v: Double, _ lo: Double, _ hi: Double?, _ base: Double) -> Bool {
             (lo == base && hi == nil) || (v >= lo && v <= (hi ?? .infinity))
         }
         if !inRange(c.multiple, f.curLo, f.curHi, 0) { return false }
-        if f.lastLo != 0 || f.lastHi != nil,
-           (c.mean == 0 || !inRange(Double(lastGap(c.nums)) / c.mean, f.lastLo, f.lastHi, 0)) { return false }
+        if f.lastLo != 0 || f.lastHi != nil {
+            guard let gap = lastGap(c.nums), inRange(Double(gap) / c.odds, f.lastLo, f.lastHi, 0) else { return false }
+        }
         if f.oddLo != CondFilter.oddFloor || f.oddHi != nil,
-           !inRange(oddsValue(c.nums), f.oddLo, f.oddHi, CondFilter.oddFloor) { return false }
+           !inRange(c.odds, f.oddLo, f.oddHi, CondFilter.oddFloor) { return false }
         if let least = f.shareP, share(c.nums, f.shareK) < least { return false }
         return true
     }
@@ -100,8 +95,11 @@ extension Model {
         }
     }
 
+    /// 搜索是在全部条件里找，不受筛选影响
+    private var activeFilter: CondFilter? { condSearching ? nil : filter }
+
     private var rankingKey: String {
-        let f = filter.map { "\($0.curLo),\($0.curHi ?? -1),\($0.lastLo),\($0.lastHi ?? -1),\($0.oddLo),\($0.oddHi ?? -1),\($0.shareK),\($0.shareP ?? -1)" } ?? ""
+        let f = activeFilter.map { "\($0.curLo),\($0.curHi ?? -1),\($0.lastLo),\($0.lastHi ?? -1),\($0.oddLo),\($0.oddHi ?? -1),\($0.shareK),\($0.shareP ?? -1)" } ?? ""
         return "\(historyRevision)-\(condKind)-\(condSearching)-\(condFirst ?? -1)-\(condQuery)-\(f)"
     }
 
@@ -110,8 +108,8 @@ extension Model {
     func allConditions() -> [Condition] {
         let key = rankingKey
         let ranked = cached(key) {
-            let list = searchPool().map(condition).filter { matches($0, filter) }
-            return list.sorted { $0.multiple > $1.multiple }
+            let list = searchPool().map(condition).filter { matches($0, activeFilter) }
+            return list.sorted { $0.multiple != $1.multiple ? $0.multiple > $1.multiple : $0.id < $1.id }
         }
         return condDir < 0 ? ranked : cached("reverse-" + key) { Array(ranked.reversed()) }
     }
@@ -122,7 +120,7 @@ extension Model {
     /// 不用算或者已经算好的数量，马上就能给出；否则返回 nil，交给后台去数
     func quickConditionCount(_ draft: CondFilter) -> Int? {
         if !draft.isOn { return searchPool().count }
-        if draft == filter { return allConditions().count }
+        if draft == activeFilter { return allConditions().count }
         return nil
     }
 
@@ -135,8 +133,8 @@ extension Model {
             var shares: [[Int]: Double] = [:]
             return pool.reduce(into: 0) { count, numbers in
                 let s = index.summary(numbers)
-                let c = Condition(nums: numbers, id: "", current: s.current, average: s.average, mean: s.mean)
-                let ok = Model.passes(c, draft, lastGap: { index.previous($0) ?? 0 }, share: { nums, k in
+                let c = Condition(nums: numbers, id: "", current: s.current, odds: oddsValue(numbers))
+                let ok = Model.passes(c, draft, lastGap: { index.previous($0) }, share: { nums, k in
                     if let saved = shares[nums] { return saved }
                     let value = index.share(nums, within: k) ?? 0
                     shares[nums] = value
@@ -232,7 +230,7 @@ struct ConditionsView: View {
                 RoundButton(icon: "ic-sliders-horizontal", active: model.filter?.isOn == true) { typing = false; model.open(.filter) }
                     .accessibilityLabel("筛选")
                 RoundButton(icon: "ic-arrow-down-up", flip: model.condDir > 0) {
-                    model.condDir = -model.condDir
+                    model.toggleSort()
                     model.show(model.condDir < 0 ? "遗漏倍数从高到低" : "遗漏倍数从低到高")
                 }
                 .accessibilityLabel("排序")
@@ -444,11 +442,11 @@ extension Model {
                                multiple: Double(tails[t].current) / 100)
             }
             let nums = parseKey(key)
-            guard !nums.isEmpty, ConditionCatalog.includes(nums) else { return nil }
+            guard !nums.isEmpty else { return nil }     // 分析页可以收藏任意号码，不在条件库里的显示号码
             let c = condition(nums)
             return FavItem(key: key, text: c.id, nums: nums, tail: nil, multiple: c.multiple)
         }
-        let ranked = list.sorted { $0.multiple > $1.multiple }
+        let ranked = list.sorted { $0.multiple != $1.multiple ? $0.multiple > $1.multiple : $0.text < $1.text }
         return condDir < 0 ? ranked : Array(ranked.reversed())
     }
 }

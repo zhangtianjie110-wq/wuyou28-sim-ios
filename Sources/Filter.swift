@@ -20,9 +20,9 @@ private enum WheelKind {
     }
     var hint: String {
         switch self {
-        case .multiple: "倍数，最多两位小数"
+        case .multiple: "0～1000 的倍数，最多两位小数"
         case .odd: "100～20000 的整数"
-        case .factor: "大于 0 的倍数，最多两位小数"
+        case .factor: "大于 0、不超过 10 的倍数"
         case .percent: "30～100"
         }
     }
@@ -32,9 +32,9 @@ private enum WheelKind {
         if t.isEmpty || t == "不限" { return .some(nil) }
         guard t.wholeMatch(of: #/\d+(\.\d{1,2})?/#) != nil, let v = Double(t) else { return nil }
         switch self {
-        case .multiple: return v
+        case .multiple: return v <= 1000 ? v : nil
         case .odd: return v >= CondFilter.oddFloor && v <= 20000 && v == v.rounded() ? v : nil
-        case .factor: return v > 0 ? v : nil
+        case .factor: return v > 0 && v <= 10 ? v : nil
         case .percent: return v >= 30 && v <= 100 ? v : nil
         }
     }
@@ -86,7 +86,7 @@ struct FilterPanel: View {
                 }.buttonStyle(PressStyle())
                 BigButton(title: "查看 \(matches) 个条件", height: 48) {
                     keepOrder(0)
-                    model.filter = draft.isOn ? draft : nil
+                    model.applyFilter(draft.isOn ? draft : nil)
                     model.close()
                 }
             }
