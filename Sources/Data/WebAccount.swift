@@ -18,10 +18,22 @@ struct RemoteFilter: Codable, Equatable {
     var oddHi: Double?
     var shareK = 2.5
     var shareP: Double?
+    var shareN: Int?
+
+    /// 「最近出现」没选也要明确发 null：不发这一项，服务器会保留网页上选的次数
+    func encode(to encoder: Encoder) throws {
+        var box = encoder.container(keyedBy: CodingKeys.self)
+        try box.encode(curLo, forKey: .curLo); try box.encode(curHi, forKey: .curHi)
+        try box.encode(lastLo, forKey: .lastLo); try box.encode(lastHi, forKey: .lastHi)
+        try box.encode(oddLo, forKey: .oddLo); try box.encode(oddHi, forKey: .oddHi)
+        try box.encode(shareK, forKey: .shareK); try box.encode(shareP, forKey: .shareP)
+        try box.encode(shareN, forKey: .shareN)
+    }
 
     init(_ f: CondFilter) {
         curLo = f.curLo; curHi = f.curHi; lastLo = f.lastLo; lastHi = f.lastHi
         oddLo = f.oddLo; oddHi = f.oddHi; shareK = min(10, f.shareK); shareP = f.shareP
+        shareN = f.shareP == nil ? nil : f.shareN
     }
 
     func local(tab: Int) -> CondFilter? {
@@ -29,6 +41,7 @@ struct RemoteFilter: Codable, Equatable {
         f.tab = tab
         f.curLo = curLo; f.curHi = curHi; f.lastLo = lastLo; f.lastHi = lastHi
         f.oddLo = oddLo; f.oddHi = oddHi; f.shareK = shareK; f.shareP = shareP
+        f.shareN = shareP == nil ? nil : shareN.map { min(10_000, max(1, $0)) }      // 没有最低占比，次数不起作用
         return f.isOn ? f : nil
     }
 }

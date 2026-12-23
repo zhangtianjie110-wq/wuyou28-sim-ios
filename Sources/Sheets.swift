@@ -28,6 +28,7 @@ struct SheetLayer: View {
             CounterPanel(title: "出现记录条数", unit: "次", options: [10, 20, 30, 50, 100], value: Bindable(model).records, done: model.close)
         case .record:
             if let record = model.record { RecordPanel(occurrence: record) }
+        case .tail: TailPad(tail: model.tail ?? 0, slot: model.tailSlot)
         case .nickname: NicknamePanel(name: model.displayName)
         case .password: PasswordPanel()
         }
@@ -123,6 +124,39 @@ struct CounterPanel: View {
         .buttonStyle(PressStyle())
         .accessibilityAddTraits(on ? .isSelected : [])
         .accessibilityIdentifier("counter-\(n)")
+    }
+}
+
+/// 换尾数：点一个马上换。两个的时候，第 1 个是上一期，第 2 个是这一期
+struct TailPad: View {
+    @Environment(Model.self) private var model
+    let tail: Int
+    let slot: Int
+    var body: some View {
+        let digits = tailDigits(tail)
+        BottomPanel(title: digits.count == 1 ? "选尾数" : "选第 \(slot + 1) 个尾数") {
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 5), spacing: 14) {
+                ForEach(0..<10, id: \.self) { d in
+                    let on = digits.indices.contains(slot) && digits[slot] == d
+                    Button {
+                        var next = digits
+                        if next.indices.contains(slot) { next[slot] = d }
+                        model.tail = next.count == 1 ? 100 + next[0] : next[0] * 10 + next[1]
+                        Haptics.selection()
+                        model.close()
+                    } label: {
+                        Text("尾\(d)").scaledFont(15, .bold)
+                            .foregroundStyle(on ? Color.white : Theme.blue)
+                            .frame(width: 52, height: 52)
+                            .background { if on { Circle().fill(Theme.blueFill) } else { Circle().fill(Theme.white) } }
+                            .shadow(color: .black.opacity(0.10), radius: 5, y: 4)
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                    .accessibilityIdentifier("tailpad-\(d)")
+                }
+            }
+        }
     }
 }
 

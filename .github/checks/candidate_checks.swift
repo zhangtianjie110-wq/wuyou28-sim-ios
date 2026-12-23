@@ -499,18 +499,76 @@ extension LiveFeed {
         func filter(_ set: (inout CondFilter) -> Void) -> CondFilter { var f = CondFilter(); set(&f); return f }
         let filters = [filter { $0.curLo = 1.5; $0.curHi = 3 }, filter { $0.lastLo = 2 }, filter { $0.lastHi = 0.5 },
                        filter { $0.shareK = 1; $0.shareP = 65 },
-                       filter { $0.curLo = 0.5; $0.lastHi = 2; $0.oddHi = 5000; $0.shareK = 2; $0.shareP = 80 }]
+                       filter { $0.curLo = 0.5; $0.lastHi = 2; $0.oddHi = 5000; $0.shareK = 2; $0.shareP = 80 },
+                       filter { $0.shareP = 92 }, filter { $0.shareP = 92; $0.shareN = 50 }, filter { $0.shareP = 92; $0.shareN = 10 },
+                       filter { $0.shareK = 1; $0.shareP = 65; $0.shareN = 100 }, filter { $0.shareK = 1; $0.shareP = 65; $0.shareN = 5 }]
         let top: [Int: [(String, Int, Double)]] = [
             1: [("6473", 5901, 6.108063), ("6410", 2191, 5.443478), ("6704", 5616, 5.307125), ("0289", 33906, 5.085951)],
             2: [("2430", 49139, 8.422288), ("3553", 31043, 7.857794), ("4941", 39887, 6.636220), ("1702", 38834, 6.631942)]]
-        let counts = [1: [121, 82, 273, 304, 280], 2: [919, 616, 1987, 2857, 594]]
+        let counts = [1: [121, 82, 273, 304, 280, 385, 412, 321, 320, 308],
+                      2: [919, 616, 1987, 2857, 594, 3582, 3582, 3365, 2857, 2464]]
+        let few = [1: [0, 0, 0, 0, 0, 0, 206, 71, 218, 21], 2: [0, 0, 0, 0, 0, 0, 3582, 2268, 2857, 498]]
         for kind in 1...2 {
             model.condKind = kind
             for (found, web) in zip(model.allConditions(), top[kind]!) {
                 precondition(found.id == web.0 && found.current == web.1 && abs(found.multiple - web.2) < 0.000001, web.0)
             }
-            precondition(filters.map { model.conditionCount($0) } == counts[kind]!)
+            let tallies = filters.map { model.conditionTallyJob($0)() }
+            precondition(tallies.map(\.count) == counts[kind]! && tallies.map(\.few) == few[kind]!)
+            // 列表里的和面板上数的一样多
+            for (f, count) in zip(filters, counts[kind]!) {
+                model.filter = f
+                precondition(model.allConditions().count == count && model.quickConditionTally(f)?.count == count)
+            }
+            model.filter = nil
         }
+        // 尾数用同一份筛选，实际赔率那一项不算
+        model.condTail = true
+        precondition(model.tailConditions().prefix(4).map(\.id) == ["90", "96", "66", "67"])
+        precondition(filters.map { model.conditionCount($0) } == [16, 15, 44, 22, 51, 46, 67, 43, 42, 40])
+        for f in filters {
+            model.filter = f
+            precondition(model.tailConditions().count == model.conditionCount(f))
+        }
+        precondition(filter { $0.oddLo = 5000 }.forTails.isOn == false)
+        let one = model.historySnapshot.tailStats(107), pair = model.historySnapshot.tailStats(37)
+        precondition(one.odds == "10" && one.current == 1 && one.count == 5977 && one.maximum == 89 && one.gaps.suffix(3) == [19, 9, 1])
+        precondition(pair.odds == "100" && pair.current == 1 && pair.count == 615 && pair.maximum == 723 && pair.gaps.suffix(3) == [107, 28, 1])
+        precondition(tailKey(107) == "尾7" && parseTail(tailKey(107)) == nil && tailKey(37) == "尾37" && parseTail("尾37") == 37)
+    }
+
+    /// 「最近出现」和「最低占比」互相带动，发给账号的字段和网页版一样
+    static func checkShareChoice() throws {
+        precondition(CondFilter.usualShare(2.5) == 92 && CondFilter.usualShare(0.1) == 30 && CondFilter.usualShare(10) == 99)
+        var f = CondFilter()
+        var choice = ShareChoice(f)
+        choice.pickTimes(200, in: &f)
+        precondition(f.shareN == 200 && f.shareP == 92 && f.isOn)
+        choice.pickTimes(nil, in: &f)           // 自动带上的占比跟着取消
+        precondition(f.shareN == nil && f.shareP == nil && !f.isOn)
+        choice.pickTimes(100, in: &f)
+        choice.pickShare(80, in: &f)            // 自己改过的占比留着
+        choice.pickTimes(nil, in: &f)
+        precondition(f.shareP == 80 && f.shareN == nil)
+        choice.pickTimes(50, in: &f)
+        choice.pickShare(nil, in: &f)           // 不限：次数一起取消，再选回来时恢复
+        precondition(f.shareN == nil && !f.isOn)
+        choice.pickShare(70, in: &f)
+        precondition(f.shareN == 50 && f.shareP == 70)
+        func sent(_ f: CondFilter) throws -> [String: Any] {
+            try JSONSerialization.jsonObject(with: JSONEncoder().encode(RemoteFilter(f))) as? [String: Any] ?? [:]
+        }
+        let picked = try sent(f)
+        precondition(picked["shareN"] as? Int == 50)
+        f.shareN = nil
+        let cleared = try sent(f)
+        precondition(cleared["shareN"] is NSNull)       // 不发的话服务器会保留网页上选的次数
+        let web = #"{"curLo":0,"curHi":null,"lastLo":0,"lastHi":null,"oddLo":100,"oddHi":null,"shareK":2.5,"shareP":92,"shareN":300}"#
+        let local = try JSONDecoder().decode(RemoteFilter.self, from: Data(web.utf8)).local(tab: 1)
+        precondition(local?.shareN == 300 && local?.shareP == 92 && local?.tab == 1)
+        let old = web.replacingOccurrences(of: #","shareN":300"#, with: "")
+        let without = try JSONDecoder().decode(RemoteFilter.self, from: Data(old.utf8)).local(tab: 0)
+        precondition(without?.shareP == 92 && without?.shareN == nil)
     }
 
     static func checkHistory() throws {
@@ -599,7 +657,7 @@ extension LiveFeed {
         let tails = time("tailSummaries") { index.tailSummaries() }
         // 逐期累加的尾数概况必须和整段重扫一致
         for k in 0..<100 {
-            let full = index.tailStats(k / 10, k % 10)
+            let full = index.tailStats(k)
             precondition(tails[k].count == full.count && tails[k].current == full.current && tails[k].average == full.average)
         }
         var small = HistoryIndex()
@@ -607,7 +665,7 @@ extension LiveFeed {
         let few = small.tailSummaries()
         precondition(few[37].count == 2 && few[37].current == 2 && few[37].average == 2 && few[77].count == 2 && few[77].current == 0)
         precondition(few[0].count == 0 && few[0].current == 6 && HistoryIndex().tailSummaries()[0].current == 0)
-        _ = time("tailStats 3->7") { index.tailStats(3, 7) }
+        _ = time("tailStats 3->7") { index.tailStats(37) }
         _ = time("stats [13]") { index.stats([13]) }
         _ = time("stats [3 13]") { index.stats([3, 13]) }
         _ = time("misses") { index.misses() }
@@ -680,6 +738,7 @@ extension LiveFeed {
         checkOdds()
         checkFavoriteScope()
         checkWebNumbers()
+        try checkShareChoice()
         checkReel()
         try await checkTimes()
         try checkMessages()

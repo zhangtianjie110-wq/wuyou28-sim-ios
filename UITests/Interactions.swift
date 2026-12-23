@@ -438,13 +438,55 @@ final class Interactions: XCTestCase {
         XCTAssertFalse(app.buttons["07"].exists)
     }
 
-    /// 看尾数条件时点号码球，回到条件页的尾数网格
-    @MainActor func testTailBallReturnsToTailGrid() {
+    /// 看尾数条件时点尾数，直接在分析页换
+    @MainActor func testTailBallChangesTail() {
         let app = launch("anatail")
         let ball = app.buttons["尾3"]
-        XCTAssertTrue(ball.waitForExistence(timeout: 5))
+        XCTAssertTrue(ball.waitForExistence(timeout: 8))
         ball.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["tail-37"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.staticTexts["选第 1 个尾数"].waitForExistence(timeout: 5))
+        app.buttons["tailpad-5"].tap()
+        XCTAssertTrue(app.staticTexts["选第 1 个尾数"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["尾5"].exists && app.buttons["尾7"].exists)
+        XCTAssertFalse(app.buttons["尾3"].exists)
+    }
+
+    /// 首页遗漏切到尾数，点一个只看这个尾数：一个球、不能收藏，点球可以换
+    @MainActor func testHomeTailMissOpensOneTail() {
+        let app = launch("home")
+        let tails = app.buttons["尾数"]
+        XCTAssertTrue(tails.waitForExistence(timeout: 8))
+        for _ in 0..<3 where !tails.isHittable { app.swipeUp() }
+        tails.tap()
+        let cell = app.buttons["misstail-7"]
+        XCTAssertTrue(cell.waitForExistence(timeout: 5))
+        for _ in 0..<3 where !cell.isHittable { app.swipeUp() }
+        cell.tap()
+        let ball = app.buttons["尾7"]
+        XCTAssertTrue(ball.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["收藏"].exists || app.buttons["取消收藏"].exists)
+        ball.tap()
+        XCTAssertTrue(app.staticTexts["选尾数"].waitForExistence(timeout: 5))
+        app.buttons["tailpad-2"].tap()
+        XCTAssertTrue(app.buttons["尾2"].waitForExistence(timeout: 5))
+    }
+
+    /// 尾数也能筛选；「最近出现」选了次数，说明和数量马上跟着变
+    @MainActor func testRecentFilterOnTails() {
+        let app = launch("condtail")
+        XCTAssertTrue(app.buttons["筛选"].waitForExistence(timeout: 8))
+        app.buttons["筛选"].tap()
+        XCTAssertTrue(app.staticTexts["筛选条件"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["查看 100 个条件"].waitForExistence(timeout: 5))
+        app.buttons["最近出现"].tap()
+        XCTAssertTrue(app.staticTexts["选了次数就马上筛选"].waitForExistence(timeout: 5))
+        app.staticTexts["50 次"].tap()
+        let note = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "按最近 50 次出现算：至少 92%")).firstMatch
+        XCTAssertTrue(note.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["查看 100 个条件"].exists)
+        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "查看")).firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["筛选条件"].waitForNonExistence(timeout: 5))
+        XCTAssertLessThan(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tail-'")).count, 100)
     }
 
     /// 出现记录点开：出现时间和网页版一样是「月-日 时:分」

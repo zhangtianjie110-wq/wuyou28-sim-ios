@@ -204,35 +204,57 @@ struct HomeView: View {
         .card(30)
     }
 
-    /// 0–27 的遗漏：百分比 = 当前遗漏 ÷ 赔率；按档位上色，点一下去分析
+    /// 0–27 或尾 0–9 的遗漏：百分比 = 当前遗漏 ÷ 赔率；按档位上色，点一下去分析
     private var misses: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("遗漏").scaledFont(17, .bold).padding(.horizontal, 4)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 7), spacing: 12) {
-                ForEach(model.shownMisses) { x in
+            HStack {
+                Text("遗漏").scaledFont(17, .bold)
+                Spacer()
+                SegmentBar(items: ["和值", "尾数"], selected: model.missTail ? 1 : 0) { model.missTail = $0 == 1 }
+                    .frame(width: 140)
+            }
+            .padding(.horizontal, 4)
+            if model.missTail {
+                missGrid(5, model.shownTailMisses) { x in
+                    missCell(text: "尾\(x.id)", percent: x.current * 10) { model.analyseTail(100 + x.id) }
+                        .accessibilityIdentifier("misstail-\(x.id)")
+                        .accessibilityLabel("尾数 \(x.id)，遗漏 \(x.current * 10)%")
+                }
+            } else {
+                missGrid(7, model.shownMisses) { x in
                     let percent = Int((Double(x.current) / oddsValue([x.id]) * 100).rounded())
-                    let tier = Tier.of(percent)
-                    Button {
-                        Haptics.selection()
-                        model.analyse([x.id])
-                    } label: {
-                        VStack(spacing: 3) {
-                            TierBall(text: String(format: "%02d", x.id), size: 40, tier: tier, font: 15)
-                            Text("\(percent)%").scaledFont(11, tier > 0 ? .heavy : .medium)
-                                .foregroundStyle(tier > 0 ? Tier.text[tier] : Theme.muted)
-                                .lineLimit(1).minimumScaleFactor(0.7)
-                                .offset(x: 2.5)     // 「%」把数字挤到左边：往右挪四分之一个字，和上面的号码对齐（同网页版）
-                        }
-                    }
-                    .buttonStyle(PressStyle())
-                    .accessibilityIdentifier("miss-\(x.id)")
-                    .accessibilityLabel("和值 \(x.id)，遗漏 \(percent)%")
+                    missCell(text: String(format: "%02d", x.id), percent: percent) { model.analyse([x.id]) }
+                        .accessibilityIdentifier("miss-\(x.id)")
+                        .accessibilityLabel("和值 \(x.id)，遗漏 \(percent)%")
                 }
             }
-            .monospacedDigit()
         }
         .padding(.horizontal, 12).padding(.vertical, 14)
         .card(30)
+    }
+
+    private func missGrid(_ columns: Int, _ items: [MissItem], @ViewBuilder cell: @escaping (MissItem) -> some View) -> some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: columns), spacing: 12) {
+            ForEach(items) { cell($0) }
+        }
+        .monospacedDigit()
+    }
+
+    private func missCell(text: String, percent: Int, pick: @escaping () -> Void) -> some View {
+        let tier = Tier.of(percent)
+        return Button {
+            Haptics.selection()
+            pick()
+        } label: {
+            VStack(spacing: 3) {
+                TierBall(text: text, size: 40, tier: tier, font: 15)
+                Text("\(percent)%").scaledFont(11, tier > 0 ? .heavy : .medium)
+                    .foregroundStyle(tier > 0 ? Tier.text[tier] : Theme.muted)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .offset(x: 2.5)     // 「%」把数字挤到左边：往右挪四分之一个字，和上面的号码对齐（同网页版）
+            }
+        }
+        .buttonStyle(PressStyle())
     }
 }
 

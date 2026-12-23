@@ -16,15 +16,16 @@ def fixture(root):
     logic = conditions[conditions.index('struct Condition:'):conditions.index('struct ConditionsView:')]
     cache = model[model.index('    private var history ='):model.index('    private var clock:')]
     stats = model[model.index('    func summary('):model.index('    func analyse(')]
+    tails = model[model.index('    /// 100 个尾数条件'):model.index('    /// 出现记录：当前遗漏')]
     feed = read('Data/LiveFeed.swift')
     return '\n'.join(['import Foundation', types, read('Data/HistoryIndex.swift'), read('Data/DrawReel.swift'),
                       read('Data/LocalPassword.swift'), read('Data/MessageBox.swift'), read('Data/LocalProfile.swift'),
                       read('Data/PresentedHits.swift'), read('Data/WebAccount.swift'), feed, logic,
-                      'final class Model {', cache, stats,
+                      'final class Model {', cache, stats, tails,
                       'var condCache = [String: [Condition]](), draws = [Draw]()',
                       'var starred = [String]() { didSet { favoriteRevision += 1 } }',
                       'var favoriteRevision = 0, condKind = 0, condFirst: Int?, condDir = -1',
-                      'var condQuery = "", condSearching = false, filter: CondFilter?',
+                      'var condQuery = "", condSearching = false, condTail = false, condFav = false, filter: CondFilter?',
                       'func append(_ values: Data) { history.append(values) }', '}',
                       Path(__file__).with_name('candidate_checks.swift').read_text(encoding='utf8')])
 
