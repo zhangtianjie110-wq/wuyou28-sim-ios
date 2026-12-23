@@ -13,10 +13,11 @@ private func steps(_ from: Double, _ to: Double, _ by: Double) -> [Double?] {
 }
 
 private enum WheelKind {
-    case multiple, odd, factor, percent
+    case multiple, odd, factor, percent, times
+    var none: String { self == .times ? "全部" : "不限" }
     func text(_ v: Double?) -> String {
-        guard let v else { return "不限" }
-        return self == .percent ? trimmed(v) + "%" : trimmed(v)
+        guard let v else { return none }
+        return trimmed(v) + (self == .percent ? "%" : self == .times ? " 次" : "")
     }
     var hint: String {
         switch self {
@@ -24,18 +25,20 @@ private enum WheelKind {
         case .odd: "100～20000 的整数"
         case .factor: "大于 0、不超过 10 的倍数"
         case .percent: "30～100"
+        case .times: "1～10000 的整数"
         }
     }
     /// 外层 nil = 输错了；.some(nil) = 不限
     func parse(_ raw: String) -> Double?? {
-        let t = raw.filter { !"%倍,， ".contains($0) }
-        if t.isEmpty || t == "不限" { return .some(nil) }
+        let t = raw.filter { !"%倍次,， ".contains($0) }
+        if t.isEmpty || t == none { return .some(nil) }
         guard t.wholeMatch(of: #/\d+(\.\d{1,2})?/#) != nil, let v = Double(t) else { return nil }
         switch self {
         case .multiple: return v <= 1000 ? v : nil
         case .odd: return v >= CondFilter.oddFloor && v <= 20000 && v == v.rounded() ? v : nil
         case .factor: return v > 0 && v <= 10 ? v : nil
         case .percent: return v >= 30 && v <= 100 ? v : nil
+        case .times: return v >= 1 && v <= 10_000 && v == v.rounded() ? v : nil
         }
     }
 }
@@ -48,23 +51,28 @@ private struct WheelSpec {
     let set: (inout CondFilter, Double?) -> Void
 }
 
-/// 条件筛选：当前倍数、上次倍数、实际赔率、出现占比，四项同时生效
+/// 条件筛选：当前倍数、上次倍数、实际赔率、出现占比，四项同时生效；「最近出现」决定出现占比看最近几次，选了就生效
 struct FilterPanel: View {
     @Environment(Model.self) private var model
     @State var draft: CondFilter
-    @State private var matches = 0
+    @State private var choice: ShareChoice
+    @State private var tally = CondTally(count: 0)
     @State private var countedDraft: CondFilter?
     @State private var ordering: Task<Void, Never>?
 
-    init(draft: CondFilter) { _draft = State(initialValue: draft) }
+    init(draft: CondFilter) {
+        _draft = State(initialValue: draft)
+        _choice = State(initialValue: ShareChoice(draft))
+    }
 
     var body: some View {
         BottomPanel(title: "筛选条件", dragAll: false) {
             HStack(spacing: 6) {
-                ForEach(0..<4, id: \.self) { i in
+                ForEach(0..<5, id: \.self) { i in
                     let on = draft.tab == i
                     Button { draft.tab = i } label: {
-                        Text(["当前倍数", "上次倍数", "实际赔率", "出现占比"][i]).scaledFont(12.5, .bold)
+                        Text(["当前倍数", "上次倍数", "实际赔率", "出现占比", "最近出现"][i]).scaledFont(12.5, .bold)
+                            .lineLimit(1).minimumScaleFactor(0.7)
                             .foregroundStyle(on ? Color.white : Theme.ink)
                             .frame(maxWidth: .infinity).frame(height: 36)
                             .background { if on { Capsule().fill(Theme.blueFill) } else { Capsule().fill(Theme.white) } }
@@ -73,18 +81,24 @@ struct FilterPanel: View {
             }
             HStack(spacing: 8) {
                 wheel(0)
-                wheel(1)
+                if draft.tab != 4 { wheel(1) }
             }
             .padding(8).card(26)
+            if let note {
+                Text(note).scaledFont(12).foregroundStyle(Theme.muted).multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, minHeight: draft.tab == 4 ? 50 : 34)
+                    .accessibilityIdentifier("filter-note")
+            }
             HStack(spacing: 10) {
                 Button {
                     var fresh = CondFilter()
                     fresh.tab = draft.tab
                     draft = fresh
+                    choice = ShareChoice(fresh)
                 } label: {
                     Text("重置").scaledFont(15, .bold).frame(width: 110, height: 48).background(Theme.white, in: Capsule())
                 }.buttonStyle(PressStyle())
-                BigButton(title: "查看 \(matches) 个条件", height: 48) {
+                BigButton(title: "查看 \(tally.count) 个条件", height: 48) {
                     keepOrder(0)
                     model.applyFilter(draft.isOn ? draft : nil)
                     model.close()
@@ -99,10 +113,10 @@ struct FilterPanel: View {
             if quickCount() { return }
             // 5870 个组合逐个判断，放到后台去数，转滚轮和面板动画都不会被卡住
             let target = draft
-            let job = model.conditionCountJob(target)
-            let count = await Task.detached(priority: .userInitiated) { job() }.value
+            let job = model.conditionTallyJob(target)
+            let result = await Task.detached(priority: .userInitiated) { job() }.value
             guard !Task.isCancelled, draft == target else { return }
-            matches = count
+            tally = result
             countedDraft = target
         }
         .onDisappear { ordering?.cancel() }
@@ -116,10 +130,24 @@ struct FilterPanel: View {
     /// 不用数或者已经数过的情况马上给结果
     @discardableResult
     private func quickCount() -> Bool {
-        guard let count = model.quickConditionCount(draft) else { return false }
-        matches = count
+        guard let result = model.quickConditionTally(draft) else { return false }
+        tally = result
         countedDraft = draft
         return true
+    }
+
+    /// 滚轮下面的说明：现在怎么算，次数不够的有多少（和网页版一样）
+    private var note: String? {
+        if draft.tab == 2 { return model.onTails ? "尾数的赔率都是 100，这一项不会筛掉尾数\n选了只对二串、三串起作用" : nil }
+        guard draft.tab >= 3 else { return nil }
+        let recent = draft.tab == 4
+        guard let least = draft.shareP else { return recent ? "选了次数就马上筛选" : "最低占比是「不限」，这一项不筛选" }
+        let rule = (draft.shareN.map { "按最近 \($0) 次出现算" } ?? "按全部历史算")
+            + "：至少 \(trimmed(least))% 的间隔不超过赔率的 \(trimmed(draft.shareK)) 倍"
+        var more: [String] = []
+        if let n = draft.shareN, tally.few > 0 { more.append("\(tally.few) 个还没出现够 \(n) 次，按实际次数算") }
+        if recent { more.append("倍数和占比在「出现占比」里改") }
+        return more.isEmpty ? rule : rule + "\n" + more.joined(separator: "\n")
     }
 
     private func spec(_ side: Int) -> WheelSpec {
@@ -136,12 +164,15 @@ struct FilterPanel: View {
         case 2:
             return WheelSpec(title: lo ? "最小赔率" : "最大赔率", kind: .odd, choices: lo ? odds : [nil] + odds,
                              value: lo ? draft.oddLo : draft.oddHi, set: { f, v in if lo { f.oddLo = v ?? f.oddLo } else { f.oddHi = v } })
+        case 4:
+            return WheelSpec(title: "最近出现次数", kind: .times, choices: [nil, 50, 100, 200, 300, 500, 1000, 2000, 5000],
+                             value: draft.shareN.map(Double.init), set: { f, v in choice.pickTimes(v.map { Int($0) }, in: &f) })
         default:
             return lo
                 ? WheelSpec(title: "统计倍数", kind: .factor, choices: steps(0.1, 10, 0.1), value: draft.shareK,
                             set: { f, v in f.shareK = v ?? f.shareK })
                 : WheelSpec(title: "最低占比", kind: .percent, choices: [nil] + steps(30, 100, 1), value: draft.shareP,
-                            set: { f, v in f.shareP = v })
+                            set: { f, v in choice.pickShare(v, in: &f) })
         }
     }
 
@@ -228,9 +259,9 @@ private struct NumberWheel: View {
 
     private var field: some View {
         HStack(spacing: 4) {
-            TextField("不限", text: $text)
+            TextField(kind.none, text: $text)
                 .scaledFont(18, .bold).foregroundStyle(Theme.blue).multilineTextAlignment(.center)
-                .keyboardType(kind == .odd ? .numberPad : .decimalPad)
+                .keyboardType(kind == .odd || kind == .times ? .numberPad : .decimalPad)
                 .focused($typing)
                 .accessibilityLabel(title + "，" + kind.hint)
             Button { typing = false } label: {

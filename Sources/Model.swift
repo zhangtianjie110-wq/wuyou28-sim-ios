@@ -48,8 +48,11 @@ func oddsText(_ nums: [Int]) -> String {
     let t = oddsTenths(nums)
     return t % 10 == 0 ? String(t / 10) : "\(t / 10).\(t % 10)"
 }
-/// 尾数条件 a → b 记成 a × 10 + b；收藏和消息里写成「尾37」
-func tailKey(_ tail: Int) -> String { "尾\(tail / 10)\(tail % 10)" }
+/// 尾数：条件 a → b 记成 a × 10 + b（0～99），收藏和消息里写成「尾37」；
+/// 只看一个尾数记成 100 + t（100～109），写成「尾7」，只能分析，不能收藏（和网页版一样）
+func tailDigits(_ tail: Int) -> [Int] { tail >= 100 ? [tail - 100] : [tail / 10, tail % 10] }
+func tailOdds(_ tail: Int) -> Double { tail >= 100 ? 10 : 100 }
+func tailKey(_ tail: Int) -> String { "尾" + tailDigits(tail).map(String.init).joined() }
 func parseTail(_ key: String) -> Int? {
     guard key.count == 3, key.hasPrefix("尾"), let value = Int(key.dropFirst()), (0...99).contains(value) else { return nil }
     return value
@@ -93,7 +96,7 @@ struct Message: Codable, Identifiable, Equatable {
     }
 }
 
-/// 条件筛选：当前倍数、上次倍数、实际赔率、出现占比（四项同时生效）
+/// 条件筛选：当前倍数、上次倍数、实际赔率、出现占比（四项同时生效）；「最近出现」决定出现占比看最近几次
 struct CondFilter: Codable, Equatable {
     var tab = 0                 // 面板里打开的是哪一项
     var curLo = 0.0
@@ -105,6 +108,7 @@ struct CondFilter: Codable, Equatable {
     var oddBase: Double? = CondFilter.oddFloor   // 旧版本没有这一项，那时赔率从 1000 起
     var shareK = 2.5            // 统计倍数
     var shareP: Double?         // 最低占比（%）
+    var shareN: Int?            // 最近出现：占比只看最近几次，nil = 全部
 
     var isOn: Bool {
         curLo != 0 || curHi != nil || lastLo != 0 || lastHi != nil || oddLo != CondFilter.oddFloor || oddHi != nil || shareP != nil
@@ -112,12 +116,53 @@ struct CondFilter: Codable, Equatable {
 
     static let oddFloor = 100.0
 
+    /// 尾数用的筛选：尾数的赔率都是 100，「实际赔率」这一项对它不起作用
+    var forTails: CondFilter {
+        var f = self
+        f.oddLo = CondFilter.oddFloor
+        f.oddHi = nil
+        return f
+    }
+
+    /// 只选了「最近出现」时自动带上的最低占比：间隔不超过 k 倍赔率的平均比例，大约留下一半条件（2.5 倍是 92%）
+    static func usualShare(_ k: Double) -> Double { min(99, max(30, (100 * (1 - exp(-k))).rounded())) }
+
     /// 旧版本存下的筛选：最小赔率 1000 表示不筛，换成现在的 100
     static func migrated(_ saved: CondFilter?) -> CondFilter? {
         guard var f = saved, f.oddBase == nil else { return saved }
         if f.oddLo == 1000 { f.oddLo = oddFloor }
         f.oddBase = oddFloor
         return f.isOn ? f : nil
+    }
+}
+
+/// 筛选面板里「最近出现」和「最低占比」怎么互相带动，和网页版一样
+struct ShareChoice {
+    private var auto = false        // 最低占比是自动带上的，次数选回「全部」时一起取消
+    private var times: Int?         // 占比选成「不限」前的次数，再选回来时恢复
+
+    init(_ f: CondFilter) { auto = f.shareN != nil && f.shareP == CondFilter.usualShare(f.shareK) }
+
+    mutating func pickTimes(_ n: Int?, in f: inout CondFilter) {
+        f.shareN = n
+        if n != nil && f.shareP == nil {
+            f.shareP = CondFilter.usualShare(f.shareK)
+            auto = true
+        } else if n == nil && auto {
+            f.shareP = nil
+            auto = false
+        }
+    }
+
+    mutating func pickShare(_ p: Double?, in f: inout CondFilter) {
+        if p == nil {
+            times = f.shareN ?? times
+            f.shareN = nil
+        } else if f.shareP == nil, let times {
+            f.shareN = times
+        }
+        f.shareP = p
+        auto = false
     }
 }
 
@@ -142,7 +187,7 @@ enum DrawTiming {
     }
 }
 
-enum Sheet: Equatable { case count, keypad, filter, records, record, nickname, password }
+enum Sheet: Equatable { case count, keypad, filter, records, record, tail, nickname, password }
 enum Screen: Equatable { case tabs, messages, me }
 enum Tab: Int, CaseIterable {
     case home, cond, analysis
@@ -192,7 +237,8 @@ final class Model {
     var segment = 3 { didSet { saveAnalysis() } }
     var numbers = [7, 7, 7] { didSet { saveAnalysis() } }
     var slot = 2
-    var tail: Int? { didSet { saveAnalysis() } }     // 分析页在看尾数条件（a × 10 + b）；nil = 看号码
+    var tail: Int? { didSet { saveAnalysis() } }     // 分析页在看尾数（a × 10 + b，或 100 + t 只看一个）；nil = 看号码
+    var tailSlot = 0             // 正在换第几个尾数
     /// 上次在分析页看的号码，下次打开接着看（和网页版一样，记在本机）
     private struct SavedAnalysis: Codable { let segment: Int; let numbers: [Int]; let tail: Int? }
     private func saveAnalysis() {
@@ -203,7 +249,7 @@ final class Model {
     }
     private func restoreAnalysis() {
         guard let saved = load("analysis", SavedAnalysis?.none), (1...3).contains(saved.segment), saved.numbers.count == 3,
-              saved.numbers.allSatisfy({ (0...27).contains($0) }), saved.tail.map({ (0...99).contains($0) }) ?? true else { return }
+              saved.numbers.allSatisfy({ (0...27).contains($0) }), saved.tail.map({ (0...109).contains($0) }) ?? true else { return }
         numbers = saved.numbers
         segment = saved.segment
         slot = saved.segment - 1
@@ -304,6 +350,7 @@ final class Model {
     @ObservationIgnored private var tailCache: [Summary]?
     @ObservationIgnored private var shares: [[Int]: Double] = [:]
     @ObservationIgnored private var shareFactor = 0.0
+    @ObservationIgnored private var shareTimes: Int?
     private func clearStatistics() {
         condCache.removeAll()
         gapCache.removeAll()
@@ -700,6 +747,12 @@ final class Model {
 
     /// 首页遗漏：号码还在滚的时候显示开奖前的，停住以后再更新
     var shownMisses: [MissItem] { heldMisses ?? missItems() }
+    /// 尾 0～9 的遗漏：个位是 t 的几个和值里，最近开出的那个
+    var shownTailMisses: [MissItem] {
+        let all = shownMisses
+        return (0..<10).map { t in MissItem(id: t, current: all.filter { $0.id % 10 == t }.map(\.current).min() ?? 0) }
+    }
+    var missTail = false         // 首页遗漏在看尾数
 
     private func animateDraw(_ next: Draw, after last: Draw, misses: [MissItem]?) {
         if reel == nil || rolling != nil { startReel(from: last) }
@@ -785,13 +838,14 @@ final class Model {
     }
 
     func lastGap(_ nums: [Int]) -> Int? { history.previous(nums) }
-    func share(_ nums: [Int], within multiple: Double) -> Double {
-        if multiple != shareFactor {
+    func share(_ nums: [Int], within multiple: Double, recent times: Int?) -> Double {
+        if multiple != shareFactor || times != shareTimes {
             shares.removeAll(keepingCapacity: true)
             shareFactor = multiple
+            shareTimes = times
         }
         if let saved = shares[nums] { return saved }
-        let result = history.share(nums, within: multiple) ?? 0
+        let result = history.share(nums, within: multiple, recent: times) ?? 0
         shares[nums] = result
         return result
     }
@@ -832,14 +886,14 @@ final class Model {
     func analysisStats() -> Stats {
         guard let tail else { return stats(picked) }
         if let result = gapCache[[-1, tail]] { return result }
-        let result = history.tailStats(tail / 10, tail % 10)
+        let result = history.tailStats(tail)
         if gapCache.count >= 8 { gapCache.removeAll() }
         gapCache[[-1, tail]] = result
         return result
     }
 
-    /// 分析页的赔率：尾数条件按 100 算
-    var analysisOdds: Double { tail == nil ? oddsValue(picked) : 100 }
+    /// 分析页的赔率：尾数条件按 100 算，单个尾数按 10 算
+    var analysisOdds: Double { tail.map(tailOdds) ?? oddsValue(picked) }
 
     /// 100 个尾数条件（下标 = a × 10 + b）
     func tailItems() -> [Summary] {
@@ -894,7 +948,7 @@ final class Model {
         }
     }
 
-    /// 带着尾数条件 a → b 去分析页
+    /// 带着尾数去分析页：条件 a → b，或者只看一个
     func analyseTail(_ value: Int) {
         tail = value
         go(tab: .analysis)
@@ -1365,7 +1419,7 @@ final class Model {
         return args[i + 1]
     }()
     static var longShot: Bool {
-        ["cond", "cond3", "condtail", "condfav", "condsearch", "anachart", "anarecs", "anatail", "record", "records"].contains(shotScene ?? "")
+        ["cond", "cond3", "condtail", "condfav", "condsearch", "anachart", "anarecs", "anatail", "anaonetail", "record", "records"].contains(shotScene ?? "")
     }
 
     private func applyShot() -> Bool {
@@ -1382,6 +1436,8 @@ final class Model {
         if name == "condfav" { tab = .cond; condFav = true }
         if name == "condsearch" { tab = .cond; condSearching = true; condQuery = "0315" }
         if name == "anatail" { tab = .analysis; tail = 37 }
+        if name == "anaonetail" { tab = .analysis; tail = 107 }
+        if name == "hometail" { missTail = true }
         if ["anachart", "anarecs", "record", "records"].contains(name) { tab = .analysis; segment = 1; numbers = [13, 14, 15]; slot = 0 }
         if name == "record" { record = Occurrence(seq: nil, issue: 100, gap: 3, percent: 0); sheet = .record }
         count = 100; records = 20; filter = nil; condDir = -1
@@ -1399,6 +1455,11 @@ final class Model {
         let sheets: [String: Sheet] = ["count": .count, "keypad": .keypad, "filter": .filter,
                                        "records": .records, "nick": .nickname, "pwd": .password]
         if let s = sheets[name] { sheet = s }
+        if name == "tailpad" { tab = .analysis; tail = 37; tailSlot = 1; sheet = .tail }
+        if name == "filterrecent" {
+            tab = .cond; sheet = .filter
+            filter = CondFilter(tab: 4, shareP: 92, shareN: 200)
+        }
         starred = ["03 15", "04 07", "07 07 07", "13", "尾37"]
         return true
     }

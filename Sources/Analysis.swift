@@ -7,7 +7,7 @@ struct AnalysisView: View {
         let s = model.analysisStats()
         ScrollView {
             VStack(spacing: 10) {
-                PageTitle(title: "分析", icon: "ic-star", label: model.starred.contains(model.key) ? "取消收藏" : "收藏", action: { model.toggleStar() })
+                PageTitle(title: "分析", icon: canStar ? "ic-star" : nil, label: model.starred.contains(model.key) ? "取消收藏" : "收藏", action: { model.toggleStar() })
                     .overlay(alignment: .trailing) {
                         if model.starred.contains(model.key) {
                             Image(systemName: "star.fill").scaledFont(19).foregroundStyle(Theme.blue)
@@ -33,11 +33,17 @@ struct AnalysisView: View {
         #endif
     }
 
-    /// 看尾数条件时多一个「尾数」；点一串/二串/三串回到号码
+    /// 只看一个尾数时不能收藏（和网页版一样）
+    private var canStar: Bool { (model.tail ?? 0) < 100 }
+
+    /// 点「尾数」：取最后两个号码的尾数，只有一个号码就两个都用它；点一串/二串/三串回到号码
     private var segments: some View {
-        let items = model.tail == nil ? ["一串", "二串", "三串"] : ["一串", "二串", "三串", "尾数"]
-        return SegmentBar(items: items, selected: model.tail == nil ? model.segment - 1 : 3) { i in
-            guard i < 3 else { return }
+        SegmentBar(items: ["一串", "二串", "三串", "尾数"], selected: model.tail == nil ? model.segment - 1 : 3) { i in
+            guard i < 3 else {
+                let digits = model.picked.suffix(2).map { $0 % 10 }
+                if model.tail == nil, let a = digits.first, let b = digits.last { model.tail = a * 10 + b }
+                return
+            }
             model.tail = nil
             model.segment = i + 1
             model.slot = i
@@ -47,12 +53,10 @@ struct AnalysisView: View {
     private var picker: some View {
         HStack(spacing: 20) {
             if let tail = model.tail {
-                // 尾数条件的号码在条件页「尾数」里换
-                ForEach(Array([tail / 10, tail % 10].enumerated()), id: \.offset) { _, d in
+                ForEach(Array(tailDigits(tail).enumerated()), id: \.offset) { i, d in
                     Button {
-                        model.condTail = true; model.condFav = false
-                        model.condSearching = false
-                        model.go(tab: .cond)
+                        model.tailSlot = i
+                        model.open(.tail)
                     } label: {
                         Ball(text: "尾\(d)", hot: true, font: 22)
                     }.buttonStyle(PressStyle())
@@ -97,7 +101,7 @@ struct AnalysisView: View {
     }
 
     private func tiles(_ s: Stats) -> some View {
-        let items = [("出现次数", String(s.count)), ("赔率", model.tail == nil ? s.odds : "100"), ("最大间隔", String(s.maximum))]
+        let items = [("出现次数", String(s.count)), ("赔率", s.odds), ("最大间隔", String(s.maximum))]
         return HStack(spacing: 8) {
             ForEach(items.indices, id: \.self) { i in
                 VStack(spacing: 2) {
@@ -196,7 +200,7 @@ struct RecordPanel: View {
     }
 
     private var content: String {
-        if let tail = model.tail { return "尾\(tail / 10) 尾\(tail % 10)" }
+        if let tail = model.tail { return tailDigits(tail).map { "尾\($0)" }.joined(separator: " ") }
         return model.picked.map { String(format: "%02d", $0) }.joined(separator: " ")
     }
 

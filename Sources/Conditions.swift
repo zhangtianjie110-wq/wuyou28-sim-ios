@@ -6,6 +6,8 @@ struct Condition: Identifiable {
     let id: String          // 条件编号
     let current: Int        // 当前遗漏
     let odds: Double
+    let times: Int          // 出现过几次
+    var tail: Int?          // 尾数条件（a × 10 + b），这时 nums 是空的
     var multiple: Double { Double(current) / odds }     // 遗漏 ÷ 赔率，和网页版、首页、出现记录同一个算法
 }
 
@@ -48,27 +50,27 @@ extension Model {
 
     private func condition(_ nums: [Int]) -> Condition {
         let s = summary(nums)
-        return Condition(nums: nums, id: ConditionCatalog.ids[nums] ?? joinCode(nums), current: s.current, odds: oddsValue(nums))
+        return Condition(nums: nums, id: ConditionCatalog.ids[nums] ?? joinCode(nums), current: s.current, odds: oddsValue(nums), times: s.count)
     }
 
     private func matches(_ c: Condition, _ f: CondFilter?) -> Bool {
-        Self.passes(c, f, lastGap: { lastGap($0) }, share: { share($0, within: $1) })
+        Self.passes(c, f, lastGap: { lastGap(c.nums) }, share: { share(c.nums, within: $0, recent: $1) })
     }
 
     /// 筛选规则本身；不读写 Model，后台线程也能用
-    nonisolated static func passes(_ c: Condition, _ f: CondFilter?, lastGap: ([Int]) -> Int?,
-                       share: ([Int], Double) -> Double) -> Bool {
+    nonisolated static func passes(_ c: Condition, _ f: CondFilter?, lastGap: () -> Int?,
+                       share: (Double, Int?) -> Double) -> Bool {
         guard let f, f.isOn else { return true }
         func inRange(_ v: Double, _ lo: Double, _ hi: Double?, _ base: Double) -> Bool {
             (lo == base && hi == nil) || (v >= lo && v <= (hi ?? .infinity))
         }
         if !inRange(c.multiple, f.curLo, f.curHi, 0) { return false }
         if f.lastLo != 0 || f.lastHi != nil {
-            guard let gap = lastGap(c.nums), inRange(Double(gap) / c.odds, f.lastLo, f.lastHi, 0) else { return false }
+            guard let gap = lastGap(), inRange(Double(gap) / c.odds, f.lastLo, f.lastHi, 0) else { return false }
         }
         if f.oddLo != CondFilter.oddFloor || f.oddHi != nil,
            !inRange(c.odds, f.oddLo, f.oddHi, CondFilter.oddFloor) { return false }
-        if let least = f.shareP, share(c.nums, f.shareK) < least { return false }
+        if let least = f.shareP, share(f.shareK, f.shareN) < least { return false }
         return true
     }
 
@@ -98,9 +100,12 @@ extension Model {
     /// 搜索是在全部条件里找，不受筛选影响
     private var activeFilter: CondFilter? { condSearching ? nil : filter }
 
+    private func filterKey(_ f: CondFilter?) -> String {
+        f.map { "\($0.curLo),\($0.curHi ?? -1),\($0.lastLo),\($0.lastHi ?? -1),\($0.oddLo),\($0.oddHi ?? -1),\($0.shareK),\($0.shareP ?? -1),\($0.shareN ?? -1)" } ?? ""
+    }
+
     private var rankingKey: String {
-        let f = activeFilter.map { "\($0.curLo),\($0.curHi ?? -1),\($0.lastLo),\($0.lastHi ?? -1),\($0.oddLo),\($0.oddHi ?? -1),\($0.shareK),\($0.shareP ?? -1)" } ?? ""
-        return "\(historyRevision)-\(condKind)-\(condSearching)-\(condFirst ?? -1)-\(condQuery)-\(f)"
+        "\(historyRevision)-\(condKind)-\(condSearching)-\(condFirst ?? -1)-\(condQuery)-\(filterKey(activeFilter))"
     }
 
     var condListKey: String { "\(rankingKey)-\(condDir)-\(favoriteRevision)" }
@@ -114,35 +119,69 @@ extension Model {
         return condDir < 0 ? ranked : cached("reverse-" + key) { Array(ranked.reversed()) }
     }
 
+    /// 条件页正在看尾数
+    var onTails: Bool { condTail && !condFav && !condSearching }
+
+    /// 「尾数」标签：100 个尾数条件，和二串、三串用同一份筛选
+    func tailConditions() -> [Condition] {
+        let f = filter?.forTails, dir = condDir
+        return cached("tails-\(historyRevision)-\(filterKey(f))-\(dir)") {
+            Self.tailConditions(tailItems(), f, historySnapshot).sorted {
+                $0.current != $1.current ? ($0.current > $1.current) == (dir < 0) : $0.id < $1.id
+            }
+        }
+    }
+
+    nonisolated private static func tailConditions(_ items: [Summary], _ f: CondFilter?, _ index: HistoryIndex) -> [Condition] {
+        items.indices.map { t in
+            Condition(nums: [], id: "\(t / 10)\(t % 10)", current: items[t].current, odds: tailOdds(t), times: items[t].count, tail: t)
+        }.filter { c in
+            let t = c.tail ?? 0
+            return passes(c, f, lastGap: { index.tailPrevious(t) }, share: { index.tailShare(t, within: $0, recent: $1) ?? 0 })
+        }
+    }
+
     /// 同步数一遍（检查脚本用）；和面板在后台用的是同一段计算
-    func conditionCount(_ draft: CondFilter) -> Int { conditionCountJob(draft)() }
+    func conditionCount(_ draft: CondFilter) -> Int { conditionTallyJob(draft)().count }
 
     /// 不用算或者已经算好的数量，马上就能给出；否则返回 nil，交给后台去数
-    func quickConditionCount(_ draft: CondFilter) -> Int? {
-        if !draft.isOn { return searchPool().count }
-        if draft == activeFilter { return allConditions().count }
+    func quickConditionTally(_ draft: CondFilter) -> CondTally? {
+        if onTails { return conditionTallyJob(draft)() }        // 只有 100 个，直接数
+        if !draft.isOn { return CondTally(count: searchPool().count) }
+        if draft == activeFilter { return CondTally(allConditions(), draft) }
         return nil
     }
 
     /// 把要数的条件和历史数据打包好，可以拿到后台线程去数，转滚轮时主线程不卡
-    func conditionCountJob(_ draft: CondFilter) -> @Sendable () -> Int {
-        let pool = searchPool()
+    func conditionTallyJob(_ draft: CondFilter) -> @Sendable () -> CondTally {
         let index = historySnapshot
-        return {
-            guard draft.isOn else { return pool.count }
-            var shares: [[Int]: Double] = [:]
-            return pool.reduce(into: 0) { count, numbers in
-                let s = index.summary(numbers)
-                let c = Condition(nums: numbers, id: "", current: s.current, odds: oddsValue(numbers))
-                let ok = Model.passes(c, draft, lastGap: { index.previous($0) }, share: { nums, k in
-                    if let saved = shares[nums] { return saved }
-                    let value = index.share(nums, within: k) ?? 0
-                    shares[nums] = value
-                    return value
-                })
-                if ok { count += 1 }
-            }
+        if onTails {
+            let items = tailItems()
+            return { CondTally(Model.tailConditions(items, draft.forTails, index), draft) }
         }
+        let pool = searchPool()
+        return {
+            guard draft.isOn else { return CondTally(count: pool.count) }
+            return CondTally(pool.compactMap { numbers in
+                let s = index.summary(numbers)
+                let c = Condition(nums: numbers, id: "", current: s.current, odds: oddsValue(numbers), times: s.count)
+                let ok = Model.passes(c, draft, lastGap: { index.previous(numbers) },
+                                      share: { index.share(numbers, within: $0, recent: $1) ?? 0 })
+                return ok ? c : nil
+            }, draft)
+        }
+    }
+}
+
+/// 筛选面板要的数：剩多少个条件，其中多少个还没出现够「最近出现」选的次数
+struct CondTally: Equatable {
+    var count: Int
+    var few = 0
+}
+
+extension CondTally {
+    init(_ list: [Condition], _ f: CondFilter) {
+        self.init(count: list.count, few: f.shareN.map { n in list.count(where: { $0.times < n }) } ?? 0)
     }
 }
 
@@ -168,7 +207,7 @@ struct ConditionsView: View {
                     if let t = f.tail { model.analyseTail(t) } else { model.analyse(f.nums) }
                 }
             } else if model.condTail && !model.condSearching {
-                TailGrid(items: model.tailItems(), dir: model.condDir) { model.analyseTail($0) }
+                TailGrid(list: model.tailConditions(), dir: model.condDir) { model.analyseTail($0) }
             } else {
                 if !model.condSearching { firstPicker }
                 CondGrid(key: model.condListKey, place: "\(model.condKind)-\(model.condSearching)-\(model.condFirst ?? -1)-\(model.condDir)-\(model.condQuery)", list: model.allConditions(), model: model) { c in
@@ -227,8 +266,11 @@ struct ConditionsView: View {
                     withAnimation(.spring(duration: 0.3)) { model.condSearching = true }
                 }
                 .accessibilityLabel("搜索")
-                RoundButton(icon: "ic-sliders-horizontal", active: model.filter?.isOn == true) { typing = false; model.open(.filter) }
-                    .accessibilityLabel("筛选")
+                if !model.condFav {     // 收藏不筛选（同网页版）
+                    let filter = model.condTail ? model.filter?.forTails : model.filter
+                    RoundButton(icon: "ic-sliders-horizontal", active: filter?.isOn == true) { typing = false; model.open(.filter) }
+                        .accessibilityLabel("筛选")
+                }
                 RoundButton(icon: "ic-arrow-down-up", flip: model.condDir > 0) {
                     model.toggleSort()
                     model.show(model.condDir < 0 ? "遗漏倍数从高到低" : "遗漏倍数从低到高")
@@ -324,6 +366,14 @@ private struct CondCell: View {
     }
 }
 
+/// 筛选以后一个都不剩
+private struct NoMatch: View {
+    var body: some View {
+        Text("没有符合的条件").scaledFont(14).foregroundStyle(Theme.muted)
+            .frame(maxWidth: .infinity).padding(.vertical, 50)
+    }
+}
+
 /// 四列网格。条件很多，单独成一个视图：倒计时每秒跳动时不用跟着重算
 private struct CondGrid: View, Equatable {
     let key: String
@@ -337,8 +387,7 @@ private struct CondGrid: View, Equatable {
     var body: some View {
         GridCard {
             if list.isEmpty {
-                Text("没有符合的条件").scaledFont(14).foregroundStyle(Theme.muted)
-                    .frame(maxWidth: .infinity).padding(.vertical, 50)
+                NoMatch()
             } else {
                 FitScroll {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
@@ -403,28 +452,27 @@ private struct FavGrid: View {
 
 /// 尾数：100 个条件（上一期尾 a、这一期尾 b），球里写 ab，赔率 100，倍数 = 当前遗漏 ÷ 100
 private struct TailGrid: View {
-    let items: [Summary]
+    let list: [Condition]
     let dir: Int
     let pick: (Int) -> Void
     var body: some View {
-        let order = items.indices.sorted {
-            items[$0].current != items[$1].current ? (items[$0].current > items[$1].current) == (dir < 0) : $0 < $1
-        }
         GridCard {
-            FitScroll {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
-                    ForEach(order, id: \.self) { t in
-                        Button { pick(t) } label: {
-                            CondCell(text: "\(t / 10)\(t % 10)", multiple: Double(items[t].current) / 100, font: 15)
+            if list.isEmpty {
+                NoMatch()
+            } else {
+                FitScroll {
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: 4), spacing: 0) {
+                        ForEach(list, id: \.id) { c in
+                            Button { pick(c.tail ?? 0) } label: { CondCell(text: c.id, multiple: c.multiple, font: 15) }
+                                .buttonStyle(PressStyle())
+                                .accessibilityIdentifier("tail-\(c.tail ?? 0)")
                         }
-                            .buttonStyle(PressStyle())
-                            .accessibilityIdentifier("tail-\(t)")
                     }
+                    .padding(.horizontal, 8).padding(.vertical, 6)
                 }
-                .padding(.horizontal, 8).padding(.vertical, 6)
+                .scrollIndicators(.hidden)
+                .id(dir)
             }
-            .scrollIndicators(.hidden)
-            .id(dir)
         }
     }
 }
